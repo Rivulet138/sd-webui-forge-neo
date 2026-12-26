@@ -14,7 +14,7 @@ function gradioApp() {
  * Get the currently selected top-level UI tab button (e.g. the button that says "Extras").
  */
 function get_uiCurrentTab() {
-    return gradioApp().querySelector("#tabs > .tab-nav > button.selected");
+    return gradioApp().getElementById("tabs")?.querySelector('[role="tablist"]')?.querySelector('button[role="tab"][aria-selected="true"]') ?? null;
 }
 
 /**
@@ -133,7 +133,7 @@ document.addEventListener("DOMContentLoaded", function () {
             executeCallbacks(uiTabChangeCallbacks);
         }
     });
-    mutationObserver.observe(gradioApp(), { childList: true, subtree: true });
+    mutationObserver.observe(gradioApp(), { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-selected"] });
 });
 
 // Keyboard Shortcuts:

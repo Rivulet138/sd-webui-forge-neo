@@ -32,6 +32,34 @@ class GradioTextAreaBind {
 
 const HISTORY_LIMIT = 16;
 
+const forgeCanvasInstances = globalThis.__forgeCanvasInstances ??= new Map();
+
+function installForgeCanvasDelegatedEvents() {
+    if (globalThis.__forgeCanvasDelegatedEventsInstalled) return;
+    globalThis.__forgeCanvasDelegatedEventsInstalled = true;
+
+    document.addEventListener("change", (event) => {
+        const input = event.target;
+        if (!(input instanceof HTMLInputElement) || !input.id.startsWith("imageInput_")) return;
+
+        const uuid = input.id.slice("imageInput_".length);
+        const instance = forgeCanvasInstances.get(uuid);
+        if (instance) instance.handleFileUpload(input.files?.[0]);
+    });
+
+    document.addEventListener("click", (event) => {
+        const button = event.target.closest?.('[id^="uploadButton_"]');
+        if (!button) return;
+
+        const uuid = button.id.slice("uploadButton_".length);
+        const instance = forgeCanvasInstances.get(uuid);
+        if (!instance || instance.no_upload) return;
+
+        event.preventDefault();
+        document.getElementById(`imageInput_${uuid}`)?.click();
+    });
+}
+
 class ForgeCanvas {
     constructor(
         uuid,
@@ -51,6 +79,8 @@ class ForgeCanvas {
     ) {
         this.gradio_config = gradio_config;
         this.uuid = uuid;
+        forgeCanvasInstances.set(this.uuid, this);
+        installForgeCanvasDelegatedEvents();
 
         this.no_upload = no_upload;
         this.no_scribbles = no_scribbles;
@@ -209,15 +239,6 @@ class ForgeCanvas {
             self.drawImage();
         });
         resizeObserver.observe(container);
-
-        document.getElementById(`imageInput_${self.uuid}`).addEventListener("change", (e) => {
-            self.handleFileUpload(e.target.files[0]);
-        });
-
-        uploadButton.addEventListener("click", () => {
-            if (self.no_upload) return;
-            document.getElementById(`imageInput_${self.uuid}`).click();
-        });
 
         removeButton.addEventListener("click", () => {
             self.resetImage();
@@ -605,7 +626,7 @@ class ForgeCanvas {
 
     loadImage(base64) {
         if (typeof this.gradio_config !== "undefined") {
-            if (!this.gradio_config.version.startsWith("4.")) return;
+            if (!/^[456]\./.test(this.gradio_config.version)) return;
         } else {
             return;
         }
@@ -851,6 +872,101 @@ class ForgeCanvas {
         image.style.cursor = "grab";
         drawingCanvas.style.cursor = "grab";
     }
+}
+
+const pendingForgeCanvasContainers = new Set();
+let forgeCanvasInitializationScheduled = false;
+
+function initializeForgeCanvas(container) {
+    let config;
+    try {
+        config = JSON.parse(container.dataset.forgeCanvasConfig);
+    } catch (error) {
+        console.error("Invalid Forge Canvas configuration", error);
+        return true;
+    }
+
+    if (!config?.uuid || forgeCanvasInstances.has(config.uuid)) return true;
+
+    const background = document.querySelector(`#${config.uuid}.logical_image_background textarea`);
+    const foreground = document.querySelector(`#${config.uuid}.logical_image_foreground textarea`);
+    if (!background || !foreground) return false;
+
+    try {
+        new ForgeCanvas(
+            config.uuid,
+            config.no_upload,
+            config.no_scribbles,
+            config.contrast_scribbles,
+            config.height,
+            config.scribble_color,
+            config.scribble_color_fixed,
+            config.scribble_width,
+            config.scribble_width_fixed,
+            config.scribble_width_consistent,
+            config.scribble_alpha,
+            config.scribble_alpha_fixed,
+            config.scribble_softness,
+            config.scribble_softness_fixed,
+        );
+        return true;
+    } catch (error) {
+        console.error(`Failed to initialize Forge Canvas ${config.uuid}`, error);
+        return true;
+    }
+}
+
+function collectForgeCanvasContainers(node) {
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+
+    if (node.matches("[data-forge-canvas-config]")) {
+        pendingForgeCanvasContainers.add(node);
+    }
+    node.querySelectorAll("[data-forge-canvas-config]").forEach((container) => {
+        pendingForgeCanvasContainers.add(container);
+    });
+}
+
+function processPendingForgeCanvases() {
+    forgeCanvasInitializationScheduled = false;
+
+    for (const container of pendingForgeCanvasContainers) {
+        if (container.isConnected === false || initializeForgeCanvas(container)) {
+            pendingForgeCanvasContainers.delete(container);
+        }
+    }
+}
+
+function scheduleForgeCanvasInitialization() {
+    if (forgeCanvasInitializationScheduled) return;
+    forgeCanvasInitializationScheduled = true;
+
+    const schedule = globalThis.requestAnimationFrame ?? ((callback) => setTimeout(callback, 0));
+    schedule(processPendingForgeCanvases);
+}
+
+function startForgeCanvasRuntime() {
+    installForgeCanvasDelegatedEvents();
+
+    document.querySelectorAll("[data-forge-canvas-config]").forEach((container) => {
+        pendingForgeCanvasContainers.add(container);
+    });
+    processPendingForgeCanvases();
+
+    if (globalThis.__forgeCanvasObserver) return;
+    globalThis.__forgeCanvasObserver = new MutationObserver((mutations) => {
+        for (const mutation of mutations) {
+            mutation.addedNodes.forEach(collectForgeCanvasContainers);
+        }
+        if (pendingForgeCanvasContainers.size) scheduleForgeCanvasInitialization();
+    });
+    globalThis.__forgeCanvasObserver.observe(document.documentElement, {childList: true, subtree: true});
+}
+
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", startForgeCanvasRuntime, {once: true});
+} else {
+    startForgeCanvasRuntime();
 }
 
 const True = true;

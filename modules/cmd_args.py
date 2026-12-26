@@ -4,7 +4,14 @@ import os
 from pathlib import Path
 
 from modules import paths_internal
-from modules.paths_internal import data_path, extensions_builtin_dir, extensions_dir, models_path, normalized_filepath, parser, script_path  # noqa: F401
+from modules.paths_internal import (  # noqa: F401
+    data_path,
+    extensions_builtin_dir,
+    extensions_dir,
+    models_path,
+    normalized_filepath,
+    script_path,
+)
 
 _parser = argparse.ArgumentParser(parents=[paths_internal.parser], add_help=True)
 _parser.add_argument("-f", action="store_true", help=argparse.SUPPRESS)
@@ -102,6 +109,7 @@ pkm = parser.add_mutually_exclusive_group()
 pkm.add_argument("--uv", action="store_true", help="Use the uv package manager")
 pkm.add_argument("--uv-symlink", action="store_true", help="Use the uv package manager with symlink")
 pkm.add_argument("--uv-local-cache", action="store_true", help="Use the uv package manager with a local cache (.uv-cache) instead of the system-wide cache")
+
 
 parser = _parser
 paths_internal.parser = parser

@@ -25,6 +25,8 @@ onUiLoaded(function () {
     let buttonShowAllPages = gradioApp().getElementById("settings_show_all_pages");
     let settings_tabs = gradioApp().querySelector("#settings div");
 
+    if (!edit || !editTextarea || !buttonShowAllPages || !settings_tabs) return;
+
     onEdit("settingsSearch", editTextarea, 500, function () {
         let searchText = (editTextarea.value || "").trim().toLowerCase();
 
@@ -49,7 +51,7 @@ onUiLoaded(function () {
 
     function settingsScrollToTop() {
         const button = gradioApp().querySelector("#settings_submit");
-        setTimeout(() => button.scrollIntoView({ block: "start" }), 0);
+        if (button) setTimeout(() => button.scrollIntoView({ block: "start" }), 0);
     }
 
     gradioApp()

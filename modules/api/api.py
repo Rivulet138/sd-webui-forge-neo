@@ -23,10 +23,34 @@ from PIL import PngImagePlugin
 
 import modules.shared as shared
 import modules.textual_inversion.textual_inversion
-from modules import errors, images, infotext_utils, postprocessing, restart, script_callbacks, scripts, sd_models, sd_samplers, sd_schedulers, shared_items, ui
+from modules import (
+    errors,
+    images,
+    infotext_utils,
+    postprocessing,
+    restart,
+    script_callbacks,
+    scripts,
+    sd_models,
+    sd_samplers,
+    sd_schedulers,
+    shared_items,
+    ui,
+)
 from modules.api import models
-from modules.processing import StableDiffusionProcessingImg2Img, StableDiffusionProcessingTxt2Img, process_extra_images, process_images
-from modules.progress import add_task_to_queue, create_task_id, current_task, finish_task, start_task
+from modules.processing import (
+    StableDiffusionProcessingImg2Img,
+    StableDiffusionProcessingTxt2Img,
+    process_extra_images,
+    process_images,
+)
+from modules.progress import (
+    add_task_to_queue,
+    create_task_id,
+    current_task,
+    finish_task,
+    start_task,
+)
 from modules.shared import cmd_opts, opts
 
 
@@ -315,10 +339,19 @@ class Api:
         script_args = [None] * last_arg_index
         script_args[0] = 0
 
-        # get default values recorded when the UI was built, instead of calling ui() again
+        # Reuse existing UI controls and recorded defaults to avoid rebuilding script UIs.
         for script in script_runner.scripts:
-            if script.api_info is not None:
-                script_args[script.args_from : script.args_to] = [arg.value for arg in script.api_info.args]
+            controls = getattr(script, "controls", None)
+            expected_args = script.args_to - script.args_from
+            if controls and len(controls) == expected_args:
+                ui_default_values = [getattr(elem, "value", None) for elem in controls]
+            elif script.api_info is not None:
+                ui_default_values = [arg.value for arg in script.api_info.args]
+            else:
+                continue
+
+            if len(ui_default_values) == expected_args:
+                script_args[script.args_from : script.args_to] = ui_default_values
         return script_args
 
     def init_script_args(self, request, default_script_args, selectable_scripts, selectable_idx, script_runner, *, input_script_args=None):

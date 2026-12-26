@@ -132,15 +132,12 @@ def editor_ui(*args, **kwargs):
 
         groups = []
         for i in range(len(SAMPLING)):
-            group = dict(zip(fields, values[i * 7 : i * 7 + 7]))
+            group = asdict(getattr(current, ("t2i", "hr", "i2i")[i]))
+            group.update(zip(fields, values[i * 7 : i * 7 + 7]))
             groups.append(group)
 
-        groups[0]["batch_size"] = current.t2i.batch_size
-        groups[2]["batch_size"] = current.i2i.batch_size
-
-        preset: dict = {"name": name, "arch": arch, flag: show_shift, "t2i": groups[0], "hr": groups[1], "i2i": groups[2]}
-        if current.fps:
-            preset["fps"] = current.fps
+        preset = asdict(current)
+        preset.update({"name": name, "arch": arch, flag: show_shift, "t2i": groups[0], "hr": groups[1], "i2i": groups[2]})
 
         if selected in BUILTIN_DEFAULTS:
             path = os.path.join(presets_dir, "overrides.json")
@@ -159,6 +156,8 @@ def editor_ui(*args, **kwargs):
             if os.path.isfile(path):
                 with open(path, "r", encoding="utf8") as f:
                     user = json.load(f)
+                if isinstance(user, dict):
+                    user = [user]
 
             if (i := next((i for i, p in enumerate(user) if p["name"] == name), None)) is not None:
                 user[i] = preset
@@ -201,6 +200,8 @@ def editor_ui(*args, **kwargs):
         if os.path.isfile(path):
             with open(path, "r", encoding="utf8") as f:
                 user = json.load(f)
+            if isinstance(user, dict):
+                user = [user]
 
         user.append(preset)
 
@@ -220,6 +221,8 @@ def editor_ui(*args, **kwargs):
             if os.path.isfile(path):
                 with open(path, "r", encoding="utf8") as f:
                     user = json.load(f)
+                if isinstance(user, dict):
+                    user = [user]
 
             if (i := next((i for i, p in enumerate(user) if p["name"] == selected), None)) is not None:
                 user[i]["name"] = name
@@ -267,6 +270,8 @@ def editor_ui(*args, **kwargs):
 
         with open(path, "r", encoding="utf8") as f:
             data = json.load(f)
+        if isinstance(data, dict):
+            data = [data]
 
         data = [p for p in data if p["name"] != selected]
 

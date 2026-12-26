@@ -55,18 +55,26 @@
         counterElem.classList.toggle("error", errors.length > 0);
     }
 
+    const bindings = new WeakMap();
+
     function setupBracketChecking(id_prompt, id_counter) {
-        const textarea = gradioApp().querySelector(`#${id_prompt} > label > textarea`);
+        const textarea = gradioApp().querySelector(`#${id_prompt} textarea`);
         const counter = gradioApp().getElementById(id_counter);
 
-        if (textarea && counter)
+        if (textarea && counter && bindings.get(textarea) !== counter) {
+            bindings.set(textarea, counter);
+            checkBrackets(textarea, counter);
             onEdit(`${id_prompt}_BracketChecking`, textarea, 1000, () => checkBrackets(textarea, counter));
+        }
     }
 
-    onUiLoaded(() => {
+    function setupAllBracketChecking() {
         setupBracketChecking("txt2img_prompt", "txt2img_token_counter");
         setupBracketChecking("txt2img_neg_prompt", "txt2img_negative_token_counter");
         setupBracketChecking("img2img_prompt", "img2img_token_counter");
         setupBracketChecking("img2img_neg_prompt", "img2img_negative_token_counter");
-    });
+    }
+
+    onUiLoaded(setupAllBracketChecking);
+    onAfterUiUpdate(setupAllBracketChecking);
 })();

@@ -3,7 +3,6 @@ from dataclasses import dataclass
 
 import gradio as gr
 import numpy as np
-from gradio_rangeslider import RangeSlider
 from lib_controlnet import external_code, global_state
 from lib_controlnet.controlnet_ui.canvas_editor import CanvasEditor
 from lib_controlnet.controlnet_ui.openpose_editor import OpenposeEditor
@@ -13,9 +12,18 @@ from lib_controlnet.logging import logger
 from lib_controlnet.utils import judge_image_type
 
 from modules import shared
-from modules.ui_components import FormRow, ToolButton
+from modules.ui_components import FormRow, RangeSlider, ToolButton
 from modules_forge.forge_canvas.canvas import ForgeCanvas
 from modules_forge.utils import HWC3
+
+
+class ControlNetSlider(gr.Slider):
+    """Slider that preserves ControlNet's -1 automatic-value sentinel."""
+
+    def preprocess(self, payload):
+        if payload == -1:
+            return -1
+        return super().preprocess(payload)
 
 
 @dataclass
@@ -204,6 +212,7 @@ class ControlNetUiGroup:
         self.image_upload_panel = None
         self.save_detected_map = None
         self.hr_option = None
+        self.use_firstpass_as_hr_input = None
 
         # Internal states for UI state pasting.
         self.prevent_next_n_module_update = 0
@@ -359,7 +368,7 @@ class ControlNetUiGroup:
         with gr.Row(elem_classes=["controlnet_control_type", "controlnet_row"]):
             self.type_filter = gr.Radio(
                 global_state.get_all_preprocessor_tags(),
-                label=f"Control Type",
+                label="Control Type",
                 value="All",
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_type_filter_radio",
                 elem_classes="controlnet_control_type_filter_group",
@@ -368,7 +377,7 @@ class ControlNetUiGroup:
         with gr.Row(elem_classes=["controlnet_preprocessor_model", "controlnet_row"]):
             self.module = gr.Dropdown(
                 global_state.get_all_preprocessor_names(),
-                label=f"Preprocessor",
+                label="Preprocessor",
                 value=self.default_unit.module,
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_preprocessor_dropdown",
             )
@@ -381,7 +390,7 @@ class ControlNetUiGroup:
             )
             self.model = gr.Dropdown(
                 global_state.get_all_controlnet_names(),
-                label=f"Model",
+                label="Model",
                 value=self.default_unit.model,
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_model_dropdown",
             )
@@ -394,7 +403,7 @@ class ControlNetUiGroup:
 
         with gr.Row(elem_classes=["controlnet_weight_steps", "controlnet_row"]):
             self.weight = gr.Slider(
-                label=f"Control Weight",
+                label="Control Weight",
                 value=self.default_unit.weight,
                 minimum=0.0,
                 maximum=2.0,
@@ -417,28 +426,28 @@ class ControlNetUiGroup:
 
         # advanced options
         with gr.Column(visible=False) as self.advanced:
-            self.processor_res = gr.Slider(
+            self.processor_res = ControlNetSlider(
                 label="Preprocessor resolution",
                 value=self.default_unit.processor_res,
-                minimum=64,
+                minimum=-1,
                 maximum=2048,
                 visible=False,
                 interactive=True,
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_preprocessor_resolution_slider",
             )
-            self.threshold_a = gr.Slider(
+            self.threshold_a = ControlNetSlider(
                 label="Threshold A",
                 value=self.default_unit.threshold_a,
-                minimum=64,
+                minimum=-1,
                 maximum=1024,
                 visible=False,
                 interactive=True,
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_threshold_A_slider",
             )
-            self.threshold_b = gr.Slider(
+            self.threshold_b = ControlNetSlider(
                 label="Threshold B",
                 value=self.default_unit.threshold_b,
-                minimum=64,
+                minimum=-1,
                 maximum=1024,
                 visible=False,
                 interactive=True,
@@ -470,6 +479,13 @@ class ControlNetUiGroup:
             elem_classes="controlnet_hr_option_radio",
             visible=False,
         )
+        self.use_firstpass_as_hr_input = gr.Checkbox(
+            label="高分阶段使用首轮图作控制图",
+            value=self.default_unit.use_firstpass_as_hr_input,
+            elem_id=f"{elem_id_tabname}_{tabname}_controlnet_firstpass_hr_input_checkbox",
+            elem_classes=["controlnet_firstpass_hr_input_checkbox"],
+            visible=False,
+        )
 
         unit_args = (
             self.use_preview_as_input,
@@ -477,6 +493,7 @@ class ControlNetUiGroup:
             self.mask_image.background,
             self.mask_image.foreground,
             self.hr_option,
+            self.use_firstpass_as_hr_input,
             self.enabled,
             self.module,
             self.model,
@@ -565,15 +582,24 @@ class ControlNetUiGroup:
 
             preprocessor = global_state.get_preprocessor(module)
 
+            # ControlNet uses -1 as the automatic-value sentinel for all three
+            # parameters. Keep that sentinel inside the component bounds when
+            # Gradio 6 applies a preprocessor-specific update to hidden sliders.
             slider_resolution_kwargs = preprocessor.slider_resolution.gradio_update_kwargs.copy()
+            slider_resolution_kwargs["minimum"] = min(-1, slider_resolution_kwargs.get("minimum", -1))
+
+            slider_1_kwargs = preprocessor.slider_1.gradio_update_kwargs.copy()
+            slider_1_kwargs["minimum"] = min(-1, slider_1_kwargs.get("minimum", -1))
+            slider_2_kwargs = preprocessor.slider_2.gradio_update_kwargs.copy()
+            slider_2_kwargs["minimum"] = min(-1, slider_2_kwargs.get("minimum", -1))
 
             if pp:
                 slider_resolution_kwargs["visible"] = False
 
             grs = [
                 gr.update(**slider_resolution_kwargs),
-                gr.update(**preprocessor.slider_1.gradio_update_kwargs.copy()),
-                gr.update(**preprocessor.slider_2.gradio_update_kwargs.copy()),
+                gr.update(**slider_1_kwargs),
+                gr.update(**slider_2_kwargs),
                 gr.update(visible=True),
                 gr.update(visible=not preprocessor.do_not_need_model),
                 gr.update(visible=not preprocessor.do_not_need_model),
@@ -799,9 +825,9 @@ class ControlNetUiGroup:
 
     def register_shift_hr_options(self):
         ControlNetUiGroup.a1111_context.txt2img_enable_hr.change(
-            fn=lambda checked: gr.update(visible=checked),
+            fn=lambda checked: (gr.update(visible=checked), gr.update(visible=checked)),
             inputs=[ControlNetUiGroup.a1111_context.txt2img_enable_hr],
-            outputs=[self.hr_option],
+            outputs=[self.hr_option, self.use_firstpass_as_hr_input],
             show_progress=False,
         )
 

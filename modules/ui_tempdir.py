@@ -95,7 +95,8 @@ async def async_move_files_to_cache(data, block, postprocess=False, check_in_upl
                     if keep_in_cache:
                         block.keep_in_cache.add(payload.path)
 
-        url_prefix = "/stream/" if payload.is_stream else "/file="
+        api_prefix = getattr(gradio.processing_utils, "API_PREFIX", "/gradio_api")
+        url_prefix = f"{api_prefix}/stream/" if payload.is_stream else f"{api_prefix}/file="
         if block.proxy_url:
             proxy_url = block.proxy_url.rstrip("/")
             url = f"/proxy={proxy_url}{url_prefix}{payload.path}"

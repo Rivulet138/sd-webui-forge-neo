@@ -68,9 +68,17 @@ def make_checkpoint_manager_ui():
 
     ui_forge_preset = gr.Dropdown(label="UI Preset", value=selected, choices=choices, elem_id="forge_ui_preset")
 
-    ui_checkpoint = gr.Dropdown(label="Checkpoint", value=None, choices=None, elem_id="setting_sd_model_checkpoint", elem_classes=["model_selection"])
+    checkpoint_choices, module_choices = refresh_models()
+    checkpoint_info = sd_models.get_closet_checkpoint_match(shared.opts.sd_model_checkpoint)
+    checkpoint_value = None
+    if checkpoint_info is not None:
+        checkpoint_value = checkpoint_info.short_title if shared.opts.sd_checkpoint_dropdown_use_short else checkpoint_info.name
+        if checkpoint_value not in checkpoint_choices:
+            checkpoint_value = None
 
-    ui_vae = gr.Dropdown(label="VAE / Text Encoder", value=None, choices=None, multiselect=True, elem_id="setting_sd_modules", elem_classes=["model_selection"])
+    ui_checkpoint = gr.Dropdown(label="Checkpoint", value=checkpoint_value, choices=checkpoint_choices, elem_id="setting_sd_model_checkpoint", elem_classes=["model_selection"])
+
+    ui_vae = gr.Dropdown(label="VAE / Text Encoder", value=None, choices=module_choices, multiselect=True, elem_id="setting_sd_modules", elem_classes=["model_selection"])
 
     def refresh_model_list():
         ckpt_list, vae_list = refresh_models()

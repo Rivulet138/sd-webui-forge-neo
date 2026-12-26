@@ -6,7 +6,11 @@ from PIL import Image
 from backend.args import dynamic_args
 from modules import images, scripts, sd_models
 from modules.api import api
-from modules.processing import StableDiffusionProcessing, StableDiffusionProcessingTxt2Img, logger
+from modules.processing import (
+    StableDiffusionProcessing,
+    StableDiffusionProcessingTxt2Img,
+    logger,
+)
 from modules.sd_samplers_common import images_tensor_to_samples
 from modules.shared import device, opts
 from modules.ui_components import FormRow, InputAccordion
@@ -161,7 +165,7 @@ class ImageStitch(scripts.Script):
             return
 
         self.reset_references(p)
-        ImageStitch.cached_parameters = cache
+        ImageStitch.cached_parameters = None
 
         if not references:
             return
@@ -188,8 +192,14 @@ class ImageStitch(scripts.Script):
                     p.sd_model.set_end_image(image, p.batch_size if is_WanT2I else 1)
                 else:
                     images_tensor_to_samples(image.to(device=device), 0, p.sd_model)
+        except Exception:
+            # A later reference can fail after earlier ones modified the model.
+            self.reset_references(p)
+            raise
         finally:
             dynamic_args.is_referencing = False
+
+        ImageStitch.cached_parameters = cache
 
     @staticmethod
     def extract_images(gallery: list[str | tuple[Image.Image, str]]) -> list[Image.Image]:
@@ -199,4 +209,4 @@ class ImageStitch(scripts.Script):
 
     @staticmethod
     def hash_image(img: Image.Image) -> int:
-        return hash((img.mode, img.size, img.convert("L").tobytes()))
+        return hash((img.mode, img.size, img.convert("RGBA").tobytes()))

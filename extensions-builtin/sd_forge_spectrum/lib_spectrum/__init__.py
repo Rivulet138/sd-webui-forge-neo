@@ -105,7 +105,7 @@ class SpectrumNode:
             out = torch.empty_like(x)
 
             def _mask(v: torch.Tensor | Any, mask: torch.Tensor) -> torch.Tensor | Any:
-                return v[mask.to(v.device)] if isinstance(v, torch.Tensor) and v.shape[0] == batch_count else v
+                return v[mask.to(v.device)] if isinstance(v, torch.Tensor) and v.ndim > 0 and v.shape[0] == batch_count else v
 
             if real_mask.any():
                 x_real = x[real_mask]

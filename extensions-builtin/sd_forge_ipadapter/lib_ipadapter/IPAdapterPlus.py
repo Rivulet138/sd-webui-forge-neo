@@ -1,6 +1,7 @@
 # https://github.com/cubiq/ComfyUI_IPAdapter_plus/blob/main/IPAdapterPlus.py from some early version
 # Then maintained by Forge to add InstanceID and many other things
 
+import copy
 import math
 import os.path
 
@@ -146,7 +147,10 @@ def set_model_patch_replace(model, patch_kwargs, key):
         patch = CrossAttentionPatch(**patch_kwargs)
         to["patches_replace"]["attn2"][key] = patch
     else:
-        to["patches_replace"]["attn2"][key].set_new_condition(**patch_kwargs)
+        # Forge clones containers but shares callable patches. Copy before appending.
+        patch = copy.copy(to["patches_replace"]["attn2"][key])
+        patch.set_new_condition(**patch_kwargs)
+        to["patches_replace"]["attn2"][key] = patch
 
 
 def image_add_noise(image, noise):
@@ -345,15 +349,15 @@ class CrossAttentionPatch:
         self.v_key = str(self.number * 2 + 1) + "_to_v_ip"
 
     def set_new_condition(self, weight, ipadapter, number, cond, uncond, weight_type, mask=None, sigma_start=0.0, sigma_end=1.0, unfold_batch=False):
-        self.weights.append(weight)
-        self.ipadapters.append(ipadapter)
-        self.conds.append(cond)
-        self.unconds.append(uncond)
-        self.masks.append(mask)
-        self.weight_type.append(weight_type)
-        self.sigma_start.append(sigma_start)
-        self.sigma_end.append(sigma_end)
-        self.unfold_batch.append(unfold_batch)
+        self.weights = self.weights + [weight]
+        self.ipadapters = self.ipadapters + [ipadapter]
+        self.conds = self.conds + [cond]
+        self.unconds = self.unconds + [uncond]
+        self.masks = self.masks + [mask]
+        self.weight_type = self.weight_type + [weight_type]
+        self.sigma_start = self.sigma_start + [sigma_start]
+        self.sigma_end = self.sigma_end + [sigma_end]
+        self.unfold_batch = self.unfold_batch + [unfold_batch]
 
     def __call__(self, n, context_attn2, value_attn2, extra_options):
         org_dtype = n.dtype
@@ -440,9 +444,10 @@ class CrossAttentionPatch:
                 out_ip = out_ip * weight
 
             if mask is not None:
-                # TODO: needs checking
-                mask_h = lh / math.sqrt(lh * lw / qs)
-                mask_h = int(mask_h) + int((qs % int(mask_h)) != 0)
+                # Match the aspect ratio while keeping exactly qs attention tokens.
+                mask_h = max(1, min(qs, round(math.sqrt(qs * lh / lw))))
+                while qs % mask_h:
+                    mask_h -= 1
                 mask_w = qs // mask_h
 
                 # check if using AnimateDiff and sliding context window
@@ -478,7 +483,8 @@ class CrossAttentionPatch:
                 mask_downsample = mask_downsample.repeat(len(cond_or_uncond), 1, 1)
                 mask_downsample = mask_downsample.view(mask_downsample.shape[0], -1, 1).repeat(1, 1, out.shape[2])
 
-                out_ip = out_ip * mask_downsample
+                # Bicubic resize can overshoot binary masks at their boundaries.
+                out_ip = out_ip * mask_downsample.clamp(0, 1)
 
             out = out + out_ip
 
@@ -500,7 +506,7 @@ class IPAdapterModelLoader:
                     st_model["ip_adapter"][key.replace("ip_adapter.", "")] = model[key]
             model = st_model
 
-        if not "ip_adapter" in model.keys() or not model["ip_adapter"]:
+        if "ip_adapter" not in model.keys() or not model["ip_adapter"]:
             raise Exception("invalid IPAdapter model {}".format(ckpt_path))
 
         return (model,)
@@ -561,7 +567,7 @@ class IPAdapterApply:
         cls.device = memory_management.get_torch_device()
         cls.weight = weight
         cls.is_full = "proj.3.weight" in ipadapter["image_proj"]
-        cls.is_portrait = "proj.2.weight" in ipadapter["image_proj"] and not "proj.3.weight" in ipadapter["image_proj"] and not "0.to_q_lora.down.weight" in ipadapter["ip_adapter"]
+        cls.is_portrait = "proj.2.weight" in ipadapter["image_proj"] and "proj.3.weight" not in ipadapter["image_proj"] and "0.to_q_lora.down.weight" not in ipadapter["ip_adapter"]
         cls.is_faceid = cls.is_portrait or "0.to_q_lora.down.weight" in ipadapter["ip_adapter"]
         cls.is_plus = cls.is_full or "latents" in ipadapter["image_proj"] or "perceiver_resampler.proj_in.weight" in ipadapter["image_proj"]
         cls.is_instant_id = instant_id

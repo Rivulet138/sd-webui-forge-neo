@@ -1,6 +1,7 @@
 import math
 
 import gradio as gr
+from gradio.context import Context
 
 from modules import errors, infotext_utils, scripts, shared, ui_components, ui_settings
 from modules.ui_components import FormColumn
@@ -27,16 +28,14 @@ class ExtraOptionsSection(scripts.Script):
         elem_id_tabname = "extra_options_" + ("img2img" if is_img2img else "txt2img")
 
         not_allowed = ("sd_model_checkpoint", "sd_vae", "CLIP_stop_at_last_layers", "forge_additional_modules")
-        for na in not_allowed:
-            if na in extra_options:
-                extra_options.remove(na)
+        extra_options = [name for name in extra_options if name not in not_allowed]
 
         if not extra_options:
             return None
 
         mapping = {k: v for v, k in infotext_utils.INFOTEXT_TO_SETTING}
 
-        with gr.Blocks() as interface:
+        with gr.Blocks():
             with gr.Accordion("Options", open=False, elem_id=elem_id_tabname) if shared.opts.extra_options_accordion else gr.Group(elem_id=elem_id_tabname):
 
                 row_count = math.ceil(len(extra_options) / shared.opts.extra_options_cols)
@@ -68,7 +67,7 @@ class ExtraOptionsSection(scripts.Script):
             res = [ui_settings.get_value_for_setting(key) for key in self.setting_names]
             return res[0] if len(res) == 1 else res
 
-        interface.load(fn=get_settings_values, inputs=[], outputs=self.comps, queue=False, show_progress=False)
+        Context.root_block.load(fn=get_settings_values, inputs=[], outputs=self.comps, queue=False, show_progress=False)
 
         return self.comps
 

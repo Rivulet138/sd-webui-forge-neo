@@ -1,6 +1,8 @@
 # https://github.com/Comfy-Org/ComfyUI/blob/v0.26.1/comfy/ldm/krea2/model.py
 # https://github.com/lbouaraba/comfyui-krea2edit/blob/main/__init__.py
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Optional
 
 import torch
@@ -16,6 +18,8 @@ from backend.nn.flux import EmbedND, timestep_embedding
 from backend.operations import repeat_kv_for_gqa
 from backend.quant_ops import ck
 from backend.utils import pad_to_patch_size
+
+_text_cache = ContextVar("_text_cache", default=None)
 
 
 def _imgids(bs: int, frame: int, h_: int, w_: int, device: torch.device) -> torch.Tensor:
@@ -244,6 +248,46 @@ class SingleStreamDiT(nn.Module):
             nn.Linear(features, features * 6),
         )
 
+    @contextmanager
+    def sampling_context(self):
+        # A fresh cache for each sampling pass also isolates prompt and LoRA changes.
+        cache = {}
+        token = _text_cache.set(cache)
+        try:
+            yield cache
+        finally:
+            cache.clear()
+            _text_cache.reset(token)
+
+    def _process_text(self, context, transformer_options):
+        if torch.compiler.is_compiling():
+            return self.txtmlp(self.txtfusion(context, mask=None, transformer_options=transformer_options))
+
+        cache = _text_cache.get()
+        if (
+            cache is None
+            or torch.is_grad_enabled()
+            or "optimized_attention_override" in transformer_options
+            or transformer_options.get("patches")
+            or transformer_options.get("patches_replace")
+        ):
+            return self.txtmlp(self.txtfusion(context, mask=None, transformer_options=transformer_options))
+
+        device_type = context.device.type
+        key = (
+            id(self), context.shape, context.stride(), context.dtype, context.device,
+            torch.is_autocast_enabled(device_type), torch.get_autocast_dtype(device_type),
+        )
+        if cache.get("key") == key and torch.equal(cache["input"], context):
+            return cache["output"]
+
+        # TextFusionBlock modifies its input in place, so retain the original first.
+        original = context.clone()
+        result = self.txtmlp(self.txtfusion(context, mask=None, transformer_options=transformer_options))
+        cache.clear()
+        cache.update(key=key, input=original, output=result)
+        return result
+
     def forward(self, x, timesteps, context, attention_mask=None, transformer_options={}, **kwargs):
         x = x.squeeze(2)
         bs, c, H_orig, W_orig = x.shape
@@ -276,8 +320,7 @@ class SingleStreamDiT(nn.Module):
         t = self.tmlp(timestep_embedding(timesteps, self.tdim).unsqueeze(1).to(img.dtype))
         tvec = self.tproj(t)
 
-        context = self.txtfusion(context, mask=None, transformer_options=transformer_options)
-        context = self.txtmlp(context)
+        context = self._process_text(context, transformer_options)
 
         txtlen, imglen = context.shape[1], img.shape[1]
         if _edit:

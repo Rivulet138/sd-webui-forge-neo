@@ -1,9 +1,16 @@
 // various functions for interaction with ui.py not large enough to warrant putting them in separate files
 
 function set_theme(theme) {
-    const gradioURL = window.location.href;
-    if (!gradioURL.includes("?__theme=")) {
-        window.location.replace(gradioURL + "?__theme=" + theme);
+    const normalizedTheme = theme === "dark" ? "dark" : "light";
+    const root = document.documentElement;
+    const url = new URL(window.location.href);
+
+    root.classList.toggle("dark", normalizedTheme === "dark");
+    root.dataset.theme = normalizedTheme;
+
+    if (url.searchParams.get("__theme") !== normalizedTheme) {
+        url.searchParams.set("__theme", normalizedTheme);
+        window.location.replace(url.toString());
     }
 }
 
@@ -56,14 +63,14 @@ function extract_image_from_gallery(gallery) {
 window.args_to_array = Array.from; // Compatibility with e.g. extensions that may expect this to be around
 
 function switch_to_txt2img() {
-    gradioApp().querySelector("#tabs").querySelectorAll("button")[0].click();
+    gradioApp().getElementById("tab_txt2img-button").click();
 
     return Array.from(arguments);
 }
 
 function switch_to_img2img_tab(no) {
-    gradioApp().querySelector("#tabs").querySelectorAll("button")[1].click();
-    gradioApp().getElementById("mode_img2img").querySelectorAll("button")[no].click();
+    gradioApp().getElementById("tab_img2img-button").click();
+    gradioApp().getElementById("mode_img2img").querySelector('[role="tablist"]').querySelectorAll('button[role="tab"]')[no].click();
 }
 
 function switch_to_img2img() {
@@ -87,15 +94,15 @@ function switch_to_inpaint_sketch() {
 }
 
 function switch_to_extras() {
-    gradioApp().querySelector("#tabs").querySelectorAll("button")[2].click();
+    gradioApp().getElementById("tab_extras-button").click();
 
     return Array.from(arguments);
 }
 
 function get_tab_index(tabId) {
-    const buttons = gradioApp().getElementById(tabId).querySelector("div").querySelectorAll("button");
+    const buttons = gradioApp().getElementById(tabId).querySelector('[role="tablist"]').querySelectorAll('button[role="tab"]');
     for (let i = 0; i < buttons.length; i++) {
-        if (buttons[i].classList.contains("selected")) {
+        if (buttons[i].getAttribute("aria-selected") === "true") {
             return i;
         }
     }
@@ -158,6 +165,7 @@ function submit() {
         gradioApp().getElementById("txt2img_gallery_container"),
         gradioApp().getElementById("txt2img_gallery"),
         function () {
+            if (localGet("txt2img_task_id") !== id) return;
             showSubmitButtons("txt2img", true);
             localRemove("txt2img_task_id");
             showRestoreProgressButton("txt2img", false);
@@ -186,6 +194,7 @@ function submit_img2img() {
         gradioApp().getElementById("img2img_gallery_container"),
         gradioApp().getElementById("img2img_gallery"),
         function () {
+            if (localGet("img2img_task_id") !== id) return;
             showSubmitButtons("img2img", true);
             localRemove("img2img_task_id");
             showRestoreProgressButton("img2img", false);
@@ -227,6 +236,7 @@ function restoreProgressTxt2img() {
             gradioApp().getElementById("txt2img_gallery_container"),
             gradioApp().getElementById("txt2img_gallery"),
             function () {
+                if (localGet("txt2img_task_id") !== id) return;
                 showSubmitButtons("txt2img", true);
             },
             null,
@@ -248,6 +258,7 @@ function restoreProgressImg2img() {
             gradioApp().getElementById("img2img_gallery_container"),
             gradioApp().getElementById("img2img_gallery"),
             function () {
+                if (localGet("img2img_task_id") !== id) return;
                 showSubmitButtons("img2img", true);
             },
             null,
@@ -265,6 +276,8 @@ function restoreProgressImg2img() {
 function setupResolutionPasting(tabname) {
     const width = gradioApp().querySelector(`#${tabname}_width input[type=number]`);
     const height = gradioApp().querySelector(`#${tabname}_height input[type=number]`);
+    if (!width || !height) return;
+
     for (const el of [width, height]) {
         el.addEventListener("paste", function (event) {
             const pasteData = event.clipboardData.getData("text/plain");
@@ -285,6 +298,8 @@ function setupResolutionPasting(tabname) {
  */
 function restoreStyleDeselection(tabname) {
     const dropdown = document.getElementById(`${tabname}_styles`);
+    if (!dropdown) return;
+
     dropdown.addEventListener("click", (e) => {
         const remove = e.target.closest("div.token-remove");
         if (remove) return;

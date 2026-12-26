@@ -81,7 +81,7 @@ class PatchRadialAttn:
             c = kwargs["c"]
             sigmas = c["transformer_options"]["sampling_sigmas"]
 
-            if len(matched_step_index := (sigmas == timestep).nonzero()) > 0:
+            if len(matched_step_index := (sigmas == timestep[0]).nonzero()) > 0:
                 current_step_index = matched_step_index.item()
             else:
                 for i in range(len(sigmas) - 1):
@@ -121,7 +121,10 @@ class PatchRadialAttn:
 
                 wan.attention = try_radial_attn
 
-            return model_function(input, timestep, **c)
+            try:
+                return model_function(input, timestep, **c)
+            finally:
+                wan.attention = ORIG_ATTENTION
 
         model.set_model_unet_function_wrapper(unet_wrapper_function)
 

@@ -280,7 +280,7 @@ def weighted_histogram_filter_single_pixel(idx, img, kernel, kernel_center, perc
     return result
 
 
-def weighted_histogram_filter(img, kernel, kernel_center, percentile_min=0.0, percentile_max=1.0, min_width=1.0, n_jobs=-1):
+def weighted_histogram_filter(img, kernel, kernel_center, percentile_min=0.0, percentile_max=1.0, min_width=1.0, n_jobs=1):
     """
     Generalization convolution filter capable of applying
     weighted mean, median, maximum, and minimum filters
@@ -302,6 +302,11 @@ def weighted_histogram_filter(img, kernel, kernel_center, percentile_min=0.0, pe
         min_width (float):
             The minimum size of the histogram window bounds, in weight units.
             Must be greater than 0.
+        n_jobs (int):
+            Defaults to serial, which avoids pool overhead for this pixel loop.
+            Negative values count from the available CPUs as in joblib.
+            Parallel requests use threads, capped by CPUs, pixels and 8 workers.
+            None selects serial; zero is invalid.
 
     Returns:
         (nparray): A filtered copy of the input image "img", a 2-D array of floats.
@@ -352,10 +357,18 @@ def weighted_histogram_filter(img, kernel, kernel_center, percentile_min=0.0, pe
 
         return np.sum(values * overlap) / np.sum(overlap) if np.sum(overlap) > 0 else 0
 
-    # Split pixel_coords into equal chunks based on n_jobs
-    n_jobs = min(cpu_count(), 8)
+    if n_jobs is None:
+        n_jobs = 1
+    if n_jobs == 0:
+        raise ValueError("n_jobs must not be zero")
+    if not pixel_coords:
+        return img_out
 
-    chunk_size = len(pixel_coords) // n_jobs
+    available_cpus = cpu_count()
+    if n_jobs < 0:
+        n_jobs = max(1, available_cpus + 1 + n_jobs)
+    n_jobs = min(n_jobs, available_cpus, 8, len(pixel_coords))
+    chunk_size = (len(pixel_coords) + n_jobs - 1) // n_jobs
     pixel_chunks = [pixel_coords[i : i + chunk_size] for i in range(0, len(pixel_coords), chunk_size)]
 
     # joblib to process chunks in parallel
@@ -365,7 +378,11 @@ def weighted_histogram_filter(img, kernel, kernel_center, percentile_min=0.0, pe
             chunk_result[idx] = weighted_histogram_filter_single(idx)
         return chunk_result
 
-    results = Parallel(n_jobs=n_jobs, backend="loky")(delayed(process_chunk)(chunk) for chunk in pixel_chunks)  # loky is fastest in my configuration
+    if n_jobs == 1:
+        results = [process_chunk(pixel_coords)]
+    else:
+        # Threads avoid loky's ASCII-only temporary-path resource registration.
+        results = Parallel(n_jobs=n_jobs, backend="threading")(delayed(process_chunk)(chunk) for chunk in pixel_chunks)
 
     # Combine results into the output image
     for chunk_result in results:

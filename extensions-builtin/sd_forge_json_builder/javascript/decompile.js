@@ -64,7 +64,7 @@ function decompilePrompt(input, width, height) {
         return {
             width: draftWidth,
             height: draftHeight,
-            summary: { caption: summary.caption, meta, canvas },
+            summary: { caption: summary.caption, meta, canvas, ...(extra ? { extra } : {}) },
             items: cleanItems,
         };
     }
@@ -74,7 +74,30 @@ function decompilePrompt(input, width, height) {
         return prompt.replace(/(?<!\\)((?:\\\\)*)\\([()])/g, (match, runs, paren) => runs + "\\\\" + paren);
     }
 
-    const draft = typeof input === "string" ? JSON.parse(restoreJsonParens(input)) : input;
+    let extra = "";
+    let jsonInput = input;
+    if (typeof input === "string") {
+        // Extra prompt text follows the first JSON object. Ignore braces inside
+        // strings, including escaped quotes, when locating its closing brace.
+        let depth = 0;
+        let inString = false;
+        let escaped = false;
+        for (let i = 0; i < input.length; i++) {
+            const char = input[i];
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (char === "\\") escaped = true;
+                else if (char === '"') inString = false;
+            } else if (char === '"') inString = true;
+            else if (char === "{") depth++;
+            else if (char === "}" && --depth === 0) {
+                jsonInput = input.slice(0, i + 1);
+                extra = input.slice(i + 1).trim().replace(/^,\s*/, "");
+                break;
+            }
+        }
+    }
+    const draft = typeof jsonInput === "string" ? JSON.parse(restoreJsonParens(jsonInput)) : jsonInput;
 
     require(draft !== null && typeof draft === "object" && !Array.isArray(draft), "Prompt must be a JSON object");
 

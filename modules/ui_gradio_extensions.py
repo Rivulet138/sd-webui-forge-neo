@@ -1,4 +1,5 @@
 import os
+import urllib.parse
 
 import gradio as gr
 
@@ -7,7 +8,10 @@ from modules.paths import data_path, script_path
 
 
 def webpath(fn):
-    return f"file={util.truncate_path(fn)}?{os.path.getmtime(fn)}"
+    path = util.truncate_path(fn).replace("\\", "/")
+    subpath = str(getattr(shared.cmd_opts, "subpath", "") or "").strip("/")
+    prefix = f"/{subpath}" if subpath else ""
+    return f"{prefix}/gradio_api/file={urllib.parse.quote(path, safe='/:')}?{os.path.getmtime(fn)}"
 
 
 def javascript_html():
@@ -35,6 +39,7 @@ def css_html():
     def stylesheet(fn):
         return f'<link rel="stylesheet" property="stylesheet" href="{webpath(fn)}">'
 
+    head += stylesheet(os.path.join(script_path, "modules", "web", "css", "sourcesanspro.css"))
     for cssfile in scripts.list_files_with_name("style.css"):
         head += stylesheet(cssfile)
 
@@ -44,9 +49,15 @@ def css_html():
 
     from modules.shared_gradio_themes import resolve_var
 
-    light = resolve_var("background_fill_primary")
-    dark = resolve_var("background_fill_primary_dark")
-    head += f"<style>html {{ background-color: {light}; }} @media (prefers-color-scheme: dark) {{ html {{background-color:  {dark}; }} }}</style>"
+    force_dark = shared.cmd_opts.theme == "dark"
+    light = resolve_var("body_background_fill")
+    dark = resolve_var("body_background_fill_dark")
+    page_background = dark if force_dark else light
+    color_scheme = " color-scheme: dark;" if force_dark else ""
+    head += (
+        f"<style>html, body, gradio-app {{ background-color: {page_background} !important;{color_scheme} }} "
+        f"@media (prefers-color-scheme: dark) {{ html, body, gradio-app {{ background-color: {dark} !important; }} }}</style>"
+    )
 
     return head
 

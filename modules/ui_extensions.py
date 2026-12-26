@@ -163,31 +163,49 @@ def extension_table():
 
     for ext in extensions.extensions:
         ext: extensions.Extension
-        ext.read_info_from_repo()
+        try:
+            ext.read_info_from_repo()
+        except Exception:
+            # Keep one broken or partially removed extension from blanking the whole table.
+            errors.report(f"Error reading extension metadata for {ext.name}", exc_info=True)
 
-        remote = f"""<a href="{html.escape(ext.remote or '')}" target="_blank">{html.escape("built-in" if ext.is_builtin else ext.remote or '')}</a>"""
+        name = html.escape(str(getattr(ext, "name", "<unknown>")))
+        remote_url = str(getattr(ext, "remote", "") or "")
+        remote_label = "built-in" if getattr(ext, "is_builtin", False) else remote_url
+        remote = f"""<a href="{html.escape(remote_url)}" target="_blank">{html.escape(remote_label)}</a>"""
 
-        if ext.can_update:
-            ext_status = f"""<label><input class="gr-check-radio gr-checkbox" name="update_{html.escape(ext.name)}" checked="checked" type="checkbox">{html.escape(ext.status)}</label>"""
+        status = str(getattr(ext, "status", "unknown") or "unknown")
+        if getattr(ext, "can_update", False):
+            ext_status = f"""<label><input class="gr-check-radio gr-checkbox" name="update_{name}" checked="checked" type="checkbox">{html.escape(status)}</label>"""
         else:
-            ext_status = ext.status
+            ext_status = html.escape(status)
 
+        is_builtin = getattr(ext, "is_builtin", False)
         style = ""
-        if shared.cmd_opts.disable_extra_extensions and not ext.is_builtin or shared.opts.disable_all_extensions == "extra" and not ext.is_builtin or shared.cmd_opts.disable_all_extensions or shared.opts.disable_all_extensions == "all":
+        if shared.cmd_opts.disable_extra_extensions and not is_builtin or shared.opts.disable_all_extensions == "extra" and not is_builtin or shared.cmd_opts.disable_all_extensions or shared.opts.disable_all_extensions == "all":
             style = STYLE_PRIMARY
 
-        version_link = ext.version
-        if ext.commit_hash and ext.remote:
-            version_link = make_commit_link(ext.commit_hash, ext.remote, ext.version)
+        branch = html.escape(str(getattr(ext, "branch", "") or ""))
+        version = str(getattr(ext, "version", "") or "")
+        commit_hash = str(getattr(ext, "commit_hash", "") or "")
+        version_link = html.escape(version)
+        if commit_hash and remote_url:
+            version_link = make_commit_link(commit_hash, remote_url, html.escape(version))
+
+        commit_date = getattr(ext, "commit_date", None)
+        try:
+            commit_date_text = str(datetime.fromtimestamp(commit_date)) if commit_date else ""
+        except (OverflowError, OSError, TypeError, ValueError):
+            commit_date_text = "unknown"
 
         code += f"""
             <tr>
-                <td><label{style}><input class="gr-check-radio gr-checkbox extension_toggle" name="enable_{html.escape(ext.name)}" type="checkbox" {'checked="checked"' if ext.enabled else ''} onchange="toggle_extension(event)" />{html.escape(ext.name)}</label></td>
+                <td><label{style}><input class="gr-check-radio gr-checkbox extension_toggle" name="enable_{name}" type="checkbox" {'checked="checked"' if getattr(ext, "enabled", False) else ''} onchange="toggle_extension(event)" />{name}</label></td>
                 <td>{remote}</td>
-                <td>{ext.branch}</td>
+                <td>{branch}</td>
                 <td>{version_link}</td>
-                <td>{datetime.fromtimestamp(ext.commit_date) if ext.commit_date else ""}</td>
-                <td{' class="extension_status"' if ext.remote is not None else ''}>{ext_status}</td>
+                <td>{html.escape(commit_date_text)}</td>
+                <td{' class="extension_status"' if remote_url else ''}>{ext_status}</td>
             </tr>
         """
 
@@ -580,10 +598,10 @@ def create_ui():
                     info = gr.HTML(html)
 
                 with gr.Row(elem_classes="progress-container"):
-                    extensions_table = gr.HTML("Loading...", elem_id="extensions_installed_html")
+                    extensions_table = gr.HTML(extension_table(), elem_id="extensions_installed_html")
 
                 ui.load(fn=extension_table, outputs=[extensions_table], show_progress=False)
-                refresh.click(fn=extension_table, outputs=[extensions_table], show_progress=False)
+                refresh.click(fn=extension_table, outputs=[extensions_table], show_progress=False, queue=False)
 
                 apply.click(
                     fn=apply_and_restart,

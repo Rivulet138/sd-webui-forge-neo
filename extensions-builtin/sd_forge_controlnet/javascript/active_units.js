@@ -108,9 +108,11 @@
 
     onUiLoaded(() => {
         for (const tab of ["txt2img", "img2img"]) {
-            const ext = document.getElementById(`${tab}_controlnet`).querySelector("#controlnet");
+            const container = document.getElementById(`${tab}_controlnet`);
+            const ext = container?.querySelector("#controlnet");
+            if (!ext) continue;
 
-            if (AllControlnet.has(ext)) return;
+            if (AllControlnet.has(ext)) continue;
             AllControlnet.add(ext);
 
             const cnet = new ControlNetAccordion(ext);

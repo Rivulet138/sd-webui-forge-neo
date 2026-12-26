@@ -1508,7 +1508,6 @@ def sync_stream(device: torch.device, stream):
 
 
 PINNED_MEMORY = {}
-PINNING_ALLOWED_TYPES = "Parameter"
 
 TOTAL_PINNED_MEMORY = 0
 MAX_PINNED_MEMORY = -1
@@ -1532,14 +1531,20 @@ def discard_cuda_async_error():
         pass
 
 
+def _pinning_tensor(tensor):
+    # Quantized Parameters expose a logical dtype/shape over their packed data.
+    return getattr(tensor, "_qdata", tensor)
+
+
 def pin_memory(tensor):
     global TOTAL_PINNED_MEMORY
     if MAX_PINNED_MEMORY <= 0:
         return False
 
-    if type(tensor).__name__ != PINNING_ALLOWED_TYPES:
+    if not isinstance(tensor, torch.nn.Parameter):
         return False
 
+    tensor = _pinning_tensor(tensor)
     if not is_device_cpu(tensor.device):
         return False
 
@@ -1549,12 +1554,13 @@ def pin_memory(tensor):
     if not tensor.is_contiguous():
         return False
 
-    size = tensor.numel() * tensor.element_size()
-    if (TOTAL_PINNED_MEMORY + size) > MAX_PINNED_MEMORY:
+    storage = tensor.untyped_storage()
+    ptr = storage.data_ptr()
+    size = storage.nbytes()
+    if ptr == 0 or size == 0 or ptr in PINNED_MEMORY:
         return False
 
-    ptr = tensor.data_ptr()
-    if ptr == 0:
+    if (TOTAL_PINNED_MEMORY + size) > MAX_PINNED_MEMORY:
         return False
 
     if torch.cuda.cudart().cudaHostRegister(ptr, size, 1) == 0:
@@ -1572,11 +1578,13 @@ def unpin_memory(tensor):
     if MAX_PINNED_MEMORY <= 0:
         return False
 
+    tensor = _pinning_tensor(tensor)
     if not is_device_cpu(tensor.device):
         return False
 
-    ptr = tensor.data_ptr()
-    size = tensor.numel() * tensor.element_size()
+    storage = tensor.untyped_storage()
+    ptr = storage.data_ptr()
+    size = storage.nbytes()
 
     size_stored = PINNED_MEMORY.get(ptr, None)
     if size_stored is None:

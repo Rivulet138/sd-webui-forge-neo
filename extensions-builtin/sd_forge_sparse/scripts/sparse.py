@@ -9,12 +9,11 @@ if TYPE_CHECKING:
 
 import gradio as gr
 import torch
-from gradio_rangeslider import RangeSlider
 
 from backend.logging import setup_logger
 from backend.quant_ops import ck
 from modules import scripts
-from modules.ui_components import InputAccordion
+from modules.ui_components import InputAccordion, RangeSlider
 
 logger = logging.getLogger("SolAttn")
 setup_logger(logger)

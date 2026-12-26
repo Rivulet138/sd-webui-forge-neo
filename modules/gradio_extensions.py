@@ -47,8 +47,8 @@ def IOComponent_init(self, *args, **kwargs):
     return res
 
 
-def Block_get_config(self):
-    config = original_Block_get_config(self)
+def Block_get_config(self, *args, **kwargs):
+    config = original_Block_get_config(self, *args, **kwargs)
 
     webui_tooltip = getattr(self, "webui_tooltip", None)
     if webui_tooltip:
@@ -77,6 +77,96 @@ def BlockContext_init(self, *args, **kwargs):
     return res
 
 
+def prune_unknown_layout_blocks(config):
+    """
+    remove layout nodes that have no matching component
+
+    a block can end up in the layout tree without being registered in the same Blocks, for example
+    when an extension builds UI inside a throwaway `with gr.Blocks()` context. the gradio frontend
+    looks up every layout id in `components` and throws when one is missing, which leaves the whole
+    web UI stuck on the loading screen, so drop those ids instead of letting one bad component break
+    the entire interface. the root node is kept because the frontend synthesizes it itself.
+    """
+    known_ids = {comp_config.get("id") for comp_config in config.get("components", [])}
+    dropped_ids = []
+
+    def prune(layout_node):
+        children = layout_node.get("children")
+        if not children:
+            return
+
+        kept = []
+        for child in children:
+            if child.get("id") in known_ids:
+                kept.append(child)
+                prune(child)
+            else:
+                dropped_ids.append(child.get("id"))
+        layout_node["children"] = kept
+
+    layout_root = config.get("layout")
+    event_target_ids = known_ids | {-1, None}
+    if isinstance(layout_root, dict):
+        # Blocks roots own load events but are omitted from components.
+        event_target_ids.add(layout_root.get("id"))
+        prune(layout_root)
+
+    dependencies = config.get("dependencies")
+    dropped_events = []
+    if isinstance(dependencies, list):
+        candidates = []
+        for dependency in dependencies:
+            targets = dependency.get("targets")
+            if isinstance(targets, list):
+                dependency["targets"] = [
+                    target for target in targets
+                    if isinstance(target, (list, tuple)) and target and target[0] in event_target_ids
+                ]
+                if targets and not dependency["targets"]:
+                    dropped_events.append(dependency.get("id", "<unknown>"))
+                    continue
+
+            component_ids = [value for field in ("inputs", "outputs") for value in (dependency.get(field) or [])]
+            if any(value not in known_ids for value in component_ids):
+                dropped_events.append(dependency.get("id", "<unknown>"))
+                continue
+            candidates.append(dependency)
+
+        dropped_set = set(dropped_events)
+        changed = True
+        while changed:
+            changed = False
+            valid_ids = {dependency.get("id") for dependency in candidates if dependency.get("id") not in dropped_set}
+            for dependency in candidates:
+                event_id = dependency.get("id")
+                trigger_after = dependency.get("trigger_after")
+                if event_id not in dropped_set and trigger_after not in (None, *valid_ids):
+                    dropped_set.add(event_id)
+                    dropped_events.append(event_id)
+                    changed = True
+
+        valid_ids = {dependency.get("id") for dependency in candidates if dependency.get("id") not in dropped_set}
+        for dependency in candidates:
+            if dependency.get("id") in dropped_set:
+                continue
+            cancels = dependency.get("cancels")
+            if isinstance(cancels, list):
+                dependency["cancels"] = [event_id for event_id in cancels if event_id in valid_ids]
+        config["dependencies"] = [dependency for dependency in candidates if dependency.get("id") not in dropped_set]
+
+    if dropped_events:
+        warnings.warn(
+            f"removed {len(dropped_events)} events with missing components or dependencies: {dropped_events[:10]}"
+        )
+
+    if dropped_ids:
+        warnings.warn(
+            f"removed {len(dropped_ids)} layout entries with no matching component: {dropped_ids[:10]}"
+        )
+
+    return config
+
+
 def Blocks_get_config_file(self, *args, **kwargs):
     config = original_Blocks_get_config_file(self, *args, **kwargs)
 
@@ -84,7 +174,7 @@ def Blocks_get_config_file(self, *args, **kwargs):
         if "example_inputs" in comp_config:
             comp_config["example_inputs"] = {"serialized": []}
 
-    return config
+    return prune_unknown_layout_blocks(config)
 
 
 original_IOComponent_init = patches.patch(__name__, obj=gr.components.Component, field="__init__", replacement=IOComponent_init)
@@ -122,6 +212,10 @@ class EventWrapper:
         if "_js" in kwargs:
             kwargs["js"] = kwargs.pop("_js")
         return self.replaced_event(*args, **kwargs)
+
+    def __getattr__(self, name):
+        # Delegate newer event metadata to the wrapped Gradio event.
+        return getattr(self.replaced_event, name)
 
     @property
     def __self__(self):

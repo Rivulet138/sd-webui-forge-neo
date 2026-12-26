@@ -1,6 +1,7 @@
 from functools import wraps
 
 import gradio as gr
+
 from modules import gradio_extensions  # noqa: F401
 
 
@@ -97,6 +98,42 @@ class DropdownEditable(gr.Dropdown, FormComponent):
 
     def get_block_name(self):
         return "dropdown"
+
+
+def RangeSlider(*, minimum=0.0, maximum=1.0, step=None, value=None, label=None, elem_id=None, **kwargs):
+    """Render a two-handle range control while exposing one tuple-valued state input."""
+    start_value, end_value = value if value is not None else (minimum, maximum)
+    slider_kwargs = {key: kwargs[key] for key in ("interactive", "visible", "scale", "min_width") if key in kwargs}
+    row_kwargs = {key: kwargs[key] for key in ("elem_classes",) if key in kwargs}
+
+    with gr.Row(elem_id=f"{elem_id}_range" if elem_id else None, **row_kwargs):
+        start = gr.Slider(
+            minimum=minimum,
+            maximum=maximum,
+            step=step,
+            value=start_value,
+            label=f"{label} Start" if label else "Start",
+            elem_id=f"{elem_id}_start" if elem_id else None,
+            **slider_kwargs,
+        )
+        end = gr.Slider(
+            minimum=minimum,
+            maximum=maximum,
+            step=step,
+            value=end_value,
+            label=f"{label} End" if label else "End",
+            elem_id=f"{elem_id}_end" if elem_id else None,
+            **slider_kwargs,
+        )
+
+    state = gr.State(value=(start_value, end_value))
+
+    def update_range(start_value, end_value):
+        return (min(start_value, end_value), max(start_value, end_value))
+
+    start.change(update_range, inputs=[start, end], outputs=state, queue=False)
+    end.change(update_range, inputs=[start, end], outputs=state, queue=False)
+    return state
 
 
 class InputAccordionImpl(gr.Checkbox):

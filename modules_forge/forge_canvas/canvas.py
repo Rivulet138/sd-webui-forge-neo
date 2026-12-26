@@ -31,6 +31,8 @@ gradio.component_meta.create_or_modify_pyi = create_or_modify_pyi_org_patched
 
 
 import base64
+import html
+import json
 import os
 import uuid
 from functools import wraps
@@ -38,10 +40,10 @@ from io import BytesIO
 
 import gradio as gr
 import numpy as np
-from gradio.context import Context
 from PIL import Image
 
 from modules.shared import opts
+from modules.ui_gradio_extensions import webpath
 
 DEBUG_MODE = False
 canvas_js_root_path = os.path.dirname(__file__)
@@ -49,12 +51,12 @@ canvas_js_root_path = os.path.dirname(__file__)
 
 def web_js(file_name):
     full_path = os.path.join(canvas_js_root_path, file_name)
-    return f'<script src="file={full_path}?{os.path.getmtime(full_path)}"></script>\n'
+    return f'<script src="{webpath(full_path)}"></script>\n'
 
 
 def web_css(file_name):
     full_path = os.path.join(canvas_js_root_path, file_name)
-    return f'<link rel="stylesheet" href="file={full_path}?{os.path.getmtime(full_path)}">\n'
+    return f'<link rel="stylesheet" href="{webpath(full_path)}">\n'
 
 
 canvas_html = open(os.path.join(canvas_js_root_path, "canvas.html"), encoding="utf-8").read()
@@ -125,7 +127,27 @@ class ForgeCanvas:
     def __init__(self, no_upload=False, no_scribbles=False, contrast_scribbles=False, height=None, scribble_color="#000000", scribble_color_fixed=False, scribble_width=25, scribble_width_fixed=False, scribble_alpha=100, scribble_alpha_fixed=False, scribble_softness=0, scribble_softness_fixed=False, visible=True, numpy=False, initial_image=None, elem_id=None, elem_classes=None):
         self.uuid = "uuid_" + uuid.uuid4().hex
 
-        canvas_html_uuid = canvas_html.replace("forge_mixin", self.uuid)
+        canvas_config = json.dumps({
+            "uuid": self.uuid,
+            "no_upload": no_upload,
+            "no_scribbles": no_scribbles,
+            "contrast_scribbles": contrast_scribbles,
+            "height": height or opts.forge_canvas_height,
+            "scribble_color": scribble_color,
+            "scribble_color_fixed": scribble_color_fixed,
+            "scribble_width": scribble_width,
+            "scribble_width_fixed": scribble_width_fixed,
+            "scribble_width_consistent": opts.forge_canvas_consistent_brush,
+            "scribble_alpha": scribble_alpha,
+            "scribble_alpha_fixed": scribble_alpha_fixed,
+            "scribble_softness": scribble_softness,
+            "scribble_softness_fixed": scribble_softness_fixed,
+        }, separators=(",", ":"))
+        canvas_html_uuid = canvas_html.replace(
+            '<div class="forge-container"',
+            f'<div class="forge-container" data-forge-canvas-config="{html.escape(canvas_config, quote=True)}"',
+            1,
+        ).replace("forge_mixin", self.uuid)
 
         if opts.forge_canvas_plain:
             canvas_html_uuid = canvas_html_uuid.replace('class="forge-image-container"', f'class="forge-image-container plain" style="background-color: {opts.forge_canvas_plain_color}"').replace('stroke="white"', "stroke=#444")
@@ -133,6 +155,5 @@ class ForgeCanvas:
             canvas_html_uuid = canvas_html_uuid.replace('class="forge-toolbar"', 'class="forge-toolbar-static"')
 
         self.block = gr.HTML(canvas_html_uuid, visible=visible, elem_id=elem_id, elem_classes=elem_classes)
-        self.foreground = LogicalImage(visible=DEBUG_MODE, label="foreground", numpy=numpy, elem_id=self.uuid, elem_classes=["logical_image_foreground"])
-        self.background = LogicalImage(visible=DEBUG_MODE, label="background", numpy=numpy, value=initial_image, elem_id=self.uuid, elem_classes=["logical_image_background"])
-        Context.root_block.load(None, js=f'async ()=>{{new ForgeCanvas("{self.uuid}", {no_upload}, {no_scribbles}, {contrast_scribbles}, {height or opts.forge_canvas_height}, ' f"'{scribble_color}', {scribble_color_fixed}, {scribble_width}, {scribble_width_fixed}, {opts.forge_canvas_consistent_brush}, " f"{scribble_alpha}, {scribble_alpha_fixed}, {scribble_softness}, {scribble_softness_fixed});}}")
+        self.foreground = LogicalImage(visible=True, label="foreground", numpy=numpy, elem_id=self.uuid, elem_classes=["logical_image_foreground", "forge-canvas-bridge"])
+        self.background = LogicalImage(visible=True, label="background", numpy=numpy, value=initial_image, elem_id=self.uuid, elem_classes=["logical_image_background", "forge-canvas-bridge"])

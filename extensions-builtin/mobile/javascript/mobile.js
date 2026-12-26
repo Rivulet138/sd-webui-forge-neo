@@ -1,9 +1,7 @@
 (function () {
-    let isSetupForMobile = false;
-
-    function isMobile() {
+    function isMobile(app) {
         for (const tab of ["txt2img", "img2img"]) {
-            const imageTab = gradioApp().getElementById(tab + "_results");
+            const imageTab = app.getElementById(tab + "_results");
             if (imageTab && imageTab.offsetParent && imageTab.offsetLeft === 0) {
                 return true;
             }
@@ -13,25 +11,29 @@
     }
 
     function reportWindowSize() {
-        // not applicable for compact prompt layout
-        if (gradioApp().querySelector(".toprow-compact-tools")) return;
+        const app = gradioApp();
 
-        const currentlyMobile = isMobile();
-        if (currentlyMobile === isSetupForMobile) return;
-        isSetupForMobile = currentlyMobile;
+        // not applicable for compact prompt layout
+        if (app.querySelector(".toprow-compact-tools")) return;
+
+        const currentlyMobile = isMobile(app);
 
         for (const tab of ["txt2img", "img2img"]) {
-            const button = gradioApp().getElementById(tab + "_generate_box");
-            const target = gradioApp().getElementById(currentlyMobile ? tab + "_results" : tab + "_actions_column");
-            target.insertBefore(button, target.firstElementChild);
+            const button = app.getElementById(tab + "_generate_box");
+            const results = app.getElementById(tab + "_results");
+            const actions = app.getElementById(tab + "_actions_column");
+            if (!button || !results || !actions) continue;
 
-            gradioApp()
-                .getElementById(tab + "_results")
-                .classList.toggle("mobile", currentlyMobile);
+            const target = currentlyMobile ? results : actions;
+            if (button.parentElement !== target) {
+                target.insertBefore(button, target.firstElementChild);
+            }
+            results.classList.toggle("mobile", currentlyMobile);
         }
     }
 
     window.addEventListener("resize", reportWindowSize);
 
     onUiLoaded(reportWindowSize);
+    onAfterUiUpdate(reportWindowSize);
 })();

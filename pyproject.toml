@@ -6,7 +6,7 @@ license = { file = "LICENSE" }
 requires-python = "~=3.13"
 
 [project.urls]
-repository = "https://github.com/Haoming02/sd-webui-forge-classic/tree/neo"
+repository = "https://github.com/Rivulet138/sd-webui-forge-neo/tree/neo"
 
 [tool.black]
 line-length = 1024

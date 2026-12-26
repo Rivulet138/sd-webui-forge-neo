@@ -55,6 +55,7 @@ class TorchCompileForForge(scripts.Script):
                 choices=[
                     "Automatic",
                     "Disable",
+                    "default",
                     "guard_filter_fn",
                     "dynamic",
                     "max-autotune",
@@ -70,6 +71,7 @@ class TorchCompileForForge(scripts.Script):
 
             gr.Markdown(rf"""
 **torch.compile** speeds up the inference by compiling the model ahead of time
+- **default:** Standard Inductor compilation with full guards ; {_indynamic}
 - **guard_filter_fn:** Compile the Fastest ; {_indynamic}
 - **dynamic:** {_dynamic} ; Slower to Compile
 - **max-autotune:** Best Runtime Speed ; {_indynamic} ; {_no_malloc}
@@ -101,6 +103,8 @@ class TorchCompileForForge(scripts.Script):
             self._remove_compile_wrapper(kmodel)
 
         match preset:
+            case "default":
+                config = dict(backend="inductor", dynamic=False, fullgraph=False)
             case "guard_filter_fn":
                 config = dict(backend="inductor", dynamic=False, fullgraph=False, options={"guard_filter_fn": skip_torch_compile_dict})
             case "dynamic":
@@ -115,7 +119,7 @@ class TorchCompileForForge(scripts.Script):
         self._wrap_apply_model(kmodel, config)
         setattr(kmodel, _COMPILE_CONFIG_KEY, preset)
 
-        logger.info(f"Model Compiled ({preset})")
+        logger.info(f"Compile preset configured ({preset}); compilation starts on first inference")
 
     @staticmethod
     def _wrap_apply_model(kmodel: "KModel", compile_config: dict):

@@ -507,3 +507,43 @@ button.jb-remove:hover {
 .jb-root .jb-invalid {
     border: 1px solid var(--error-text-color) !important;
 }
+
+/* Keep the canvas and editing controls usable on narrow screens. */
+@media (max-width: 900px) {
+    .jb-root {
+        flex-direction: column;
+        height: auto;
+        min-height: 0;
+    }
+
+    .jb-canvas {
+        flex: none;
+        height: clamp(240px, 55vh, 420px);
+        padding: 12px;
+        box-sizing: border-box;
+    }
+
+    .jb-side {
+        flex: none;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .jb-top {
+        flex-direction: column;
+    }
+
+    .jb-save .jb-row {
+        flex-direction: row;
+    }
+
+    .jb-save .jb-row > button {
+        flex: 1 1 100px;
+        min-width: 0;
+    }
+
+    .jb-list-section {
+        flex: none;
+        max-height: 480px;
+    }
+}

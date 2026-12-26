@@ -19,6 +19,8 @@ function setupExtraNetworksForTab(tabname) {
     function registerPrompt(tabname, id) {
         let textarea = gradioApp().querySelector("#" + id + " > label > textarea");
 
+        if (!textarea) return;
+
         if (!activePromptTextarea[tabname]) {
             activePromptTextarea[tabname] = textarea;
         }
@@ -29,6 +31,8 @@ function setupExtraNetworksForTab(tabname) {
     }
 
     let tabnav = gradioApp().querySelector("#" + tabname + "_extra_tabs > div.tab-nav");
+    if (!tabnav) return;
+
     let controlsDiv = document.createElement("DIV");
     controlsDiv.classList.add("extra-networks-controls-div");
     tabnav.appendChild(controlsDiv);

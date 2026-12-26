@@ -12,20 +12,30 @@ Canvas Controls: scroll to zoom, middle-drag to pan, double-click empty space or
     let stopPromptLink = () => { };
 
     function mountBuilder() {
+        if (!instance) return;
+        const tab = ["txt2img", "img2img"].find((name) => document.getElementById(`${name}_json_builder`)?.getClientRects().length);
+        if (!tab) return;
+        const div = document.getElementById(`${tab}_json_builder`);
+        if (instance.parentElement === div) return;
+
         stopPromptLink();
-        currentTab = get_uiCurrentTab()
-            ?.getAttribute("aria-controls")
-            ?.match(/^tab_(.+)$/)?.[1];
-        if (!instance || !currentTab) return;
-
-        const div = document.getElementById(`${currentTab}_json_builder`);
-        if (div == null || instance.parentElement === div) return;
-
-        div.childNodes[0].style.display = "none";
+        currentTab = tab;
+        for (const child of div.children) child.style.display = "none";
         div.appendChild(instance);
     }
 
     onUiTabChange(mountBuilder);
+    // Gradio mounts inactive extra-network panels only after they are selected.
+    onAfterUiUpdate(mountBuilder);
+
+    onUiLoaded(function watchBuilderVisibility() {
+        // Gradio also switches existing panels through attribute-only updates.
+        new MutationObserver(mountBuilder).observe(document.getElementById("tabs"), {
+            attributes: true,
+            attributeFilter: ["style", "hidden"],
+            subtree: true,
+        });
+    });
 
     onUiLoaded(() => {
         const PASTEL_COLORS = ["#ffb3ba", "#ffdfba", "#ffffba", "#baffc9", "#bae1ff", "#d7baff", "#ffbaf2"];
@@ -393,7 +403,7 @@ Canvas Controls: scroll to zoom, middle-drag to pan, double-click empty space or
             state.summary.caption = draft.summary.caption;
             state.summary.meta = draft.summary.meta.join(", ");
             state.summary.canvas = draft.summary.canvas;
-            state.summary.extra = "";
+            state.summary.extra = draft.summary.extra || "";
             state.items = draft.items.map((item) => ({
                 id: ++idCounter,
                 label: item.label,
