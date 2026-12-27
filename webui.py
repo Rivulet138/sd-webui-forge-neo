@@ -9,6 +9,7 @@ from threading import Thread
 from fastapi import Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
+from starlette.middleware import Middleware
 
 from modules import initialize, initialize_util, timer
 from modules_forge.initialization import initialize_forge
@@ -120,6 +121,7 @@ def webui_worker():
                 "docs_url": "/docs",
                 "redoc_url": "/redoc",
                 "exception_handlers": {Exception: _handle_exception},
+                "middleware": [Middleware(initialize_util.GradioLayoutIndexMiddleware)],
             },
             root_path=f"/{cmd_opts.subpath}" if cmd_opts.subpath else "",
             theme=shared.gradio_theme,
@@ -134,7 +136,7 @@ def webui_worker():
         # running its code. We disable this here. Suggested by RyotaK.
         app.user_middleware = [x for x in app.user_middleware if x.cls.__name__ != "CORSMiddleware"]
 
-        initialize_util.setup_middleware(app, gradio_ui=True)
+        initialize_util.setup_middleware(app)
 
         progress.setup_progress_api(app)
         ui.setup_ui_api(app)

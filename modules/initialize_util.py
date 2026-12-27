@@ -200,29 +200,70 @@ def configure_opts_onchange():
     startup_timer.record("opts onchange")
 
 
-class GradioFastPropChangeMiddleware:
-    """Patch Gradio 4.40.0's Blocks bundle to avoid full-tree updates on local input."""
+class GradioLayoutIndexMiddleware:
+    """Index component nodes and their attached events in Gradio 6.34."""
 
-    _BUNDLE = "Blocks-B7cNA3Pj.js"
+    _BUNDLE = "core-D7Z7AU2Y.js"
     _ASSET_PATH = f"/assets/{_BUNDLE}"
 
     _PATCHES = (
-        # 1. Blocks.svelte: tag user-originated "value" prop_change events as `_silent`
         (
-            "const{id:B,prop:ne,value:X}=W.detail;D([{id:B,prop:ne,value:X}])",
-            'const{id:B,prop:ne,value:X}=W.detail;D([{id:B,prop:ne,value:X,_silent:ne==="value"}])',
+            "postprocess(e){this.root=this.traverse(e,[e=>je(e,this.#r.api_url),e=>Me(e,this.components_to_register),e=>Pe(e,this.initial_tabs),e=>this.find_attached_events(e,this.#n),e=>Ne(e,this.components_to_register,this.#d)])}",
+            """postprocess(root) {
+    const eventsByComponent = new Map();
+    for (const dependency of this.#n) {
+        const seen = new Set();
+        for (const [id, event] of dependency.targets) {
+            // Upstream takes the first matching target of each dependency.
+            if (seen.has(id)) continue;
+            seen.add(id);
+            if (!event) continue;
+            let events = eventsByComponent.get(id);
+            if (!events) {
+                events = [];
+                eventsByComponent.set(id, events);
+            }
+            events.push(event);
+        }
+    }
+    this.root = this.traverse(root, [
+        node => je(node, this.#r.api_url),
+        node => Me(node, this.components_to_register),
+        node => Pe(node, this.initial_tabs),
+        node => this.find_attached_events(node, eventsByComponent),
+        node => Ne(node, this.components_to_register, this.#d),
+    ]);
+    layoutNodeIndexes.delete(this.root);
+}""",
         ),
-        # 2. init.ts (`update_value`): O(1) fast-path write to `instance_map[id].props.value`
-        #    when no server layout flush (`v`) is pending, skipping `layout_store.update()`
         (
-            "function b(h){h&&(Vt.push(h),v||(v=!0,p.set(!0),requestAnimationFrame(w)))}",
-            'function b(h){if(!v&&h&&h.length===1&&h[0]&&h[0]._silent&&s[h[0].id]){const y=h[0],$=s[y.id];let E;y.value instanceof Map?E=new Map(y.value):y.value instanceof Set?E=new Set(y.value):Array.isArray(y.value)?E=[...y.value]:y.value===null?E=null:typeof y.value=="object"?E={...y.value}:E=y.value;$.props[y.prop]=E;return}h&&(Vt.push(h),v||(v=!0,p.set(!0),requestAnimationFrame(w)))}',
+            "find_attached_events(e,t){let n=t.filter(t=>t.targets.find(([t])=>t===e.id)).map(t=>{let n=t.targets.find(([t])=>t===e.id);return n?n[1]:null}).filter(Boolean);return e.props.shared_props.attached_events=n,e}",
+            """find_attached_events(node, eventsByComponent) {
+    node.props.shared_props.attached_events = eventsByComponent.get(node.id) ?? [];
+    return node;
+}""",
         ),
-        # 3. Render.svelte: avoid allocating `o.children.filter(...)` on non-statustracker nodes
-        #    and memoize `new Gradio(...)` (`nr`) across root updates when `o.id` is unchanged
         (
-            'l.$$.update=()=>{l.$$.dirty&1&&t(0,o.children=o.children&&o.children.filter(w=>{const b=o.type!=="statustracker";return b||g.push(w),b}),o),l.$$.dirty&1&&o.type==="form"&&(o.children?.every(w=>!w.props.visible)?t(0,o.props.visible=!1,o):t(0,o.props.visible=!0,o)),l.$$.dirty&831&&t(6,n=new nr(o.id,a,_,r,i,c,u,cu,f))}',
-            'l.$$.update=()=>{l.$$.dirty&1&&o.type==="statustracker"&&o.children&&o.children.length&&(g.push(...o.children),t(0,o.children=[],o)),l.$$.dirty&1&&o.type==="form"&&(o.children?.every(w=>!w.props.visible)?t(0,o.props.visible=!1,o):t(0,o.props.visible=!0,o)),(!n||n._fid!==o.id||(l.$$.dirty&830))&&(t(6,n=new nr(o.id,a,_,r,i,c,u,cu,f)),n._fid=o.id)}',
+            "function Z(e,t){if(e.id===t)return e;if(e.children)for(let n of e.children){let e=Z(n,t);if(e)return e}return null}",
+            """const layoutNodeIndexes = new WeakMap();
+function Z(root, id) {
+    let nodes = layoutNodeIndexes.get(root);
+    if (!nodes) {
+        nodes = new Map();
+        function index(node) {
+            // Match the first result of the original depth-first lookup.
+            if (!nodes.has(node.id)) nodes.set(node.id, node);
+            for (const child of node.children ?? []) index(child);
+        }
+        index(root);
+        layoutNodeIndexes.set(root, nodes);
+    }
+    return nodes.get(id) ?? null;
+}""",
+        ),
+        (
+            "a.children=i.children,this.#f(i)",
+            "a.children=i.children,layoutNodeIndexes.delete(this.root),this.#f(i)",
         ),
     )
 
@@ -239,8 +280,8 @@ class GradioFastPropChangeMiddleware:
         except (OSError, UnicodeError):
             return None
 
-        if not all(old in content for old, _ in self._PATCHES):
-            logging.debug(f"[Forge] Gradio fast prop_change patch skipped for {self._BUNDLE} (bundle mismatch)")
+        if not all(content.count(old) == 1 for old, _ in self._PATCHES):
+            logging.debug("[Forge] Gradio layout index patch skipped for %s (bundle mismatch)", self._BUNDLE)
             return None
 
         for old, new in self._PATCHES:
@@ -248,7 +289,7 @@ class GradioFastPropChangeMiddleware:
 
         payload = content.encode("utf-8")
         etag = f'"{sha256(payload).hexdigest()[:32]}"'
-        logging.debug(f"[Forge] Applied Gradio O(1) prop_change patch to {self._BUNDLE}")
+        logging.debug("[Forge] Applied Gradio layout index patch to %s", self._BUNDLE)
         return payload, etag
 
     async def __call__(self, scope, receive, send):
@@ -259,7 +300,7 @@ class GradioFastPropChangeMiddleware:
             return
 
         payload, etag = self._patched
-        headers = {"ETag": etag, "Cache-Control": "no-cache", "X-Forge-Gradio-Patch": "fast-prop-change"}
+        headers = {"ETag": etag, "Cache-Control": "no-cache", "X-Forge-Gradio-Patch": "layout-index"}
         if Headers(scope=scope).get("if-none-match") == etag:
             response = Response(status_code=304, headers=headers)
         else:
@@ -267,12 +308,10 @@ class GradioFastPropChangeMiddleware:
         await response(scope, receive, send)
 
 
-def setup_middleware(app, *, gradio_ui=False):
+def setup_middleware(app):
     from starlette.middleware.gzip import GZipMiddleware
 
     app.user_middleware.insert(0, starlette.middleware.Middleware(GZipMiddleware, minimum_size=1000))
-    if gradio_ui:
-        app.user_middleware.append(starlette.middleware.Middleware(GradioFastPropChangeMiddleware))
     configure_cors_middleware(app)
     if app.middleware_stack is not None:
         app.middleware_stack = app.build_middleware_stack()

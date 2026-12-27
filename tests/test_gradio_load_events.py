@@ -6,6 +6,8 @@ import gradio as gr
 import pytest
 from test_builtin_function_contracts import definitions
 
+from modules.initialize_util import GradioLayoutIndexMiddleware
+
 
 def prune(config):
     api = definitions("modules/gradio_extensions.py", ["prune_unknown_layout_blocks"], warnings=warnings)
@@ -69,3 +71,12 @@ def test_events_chained_to_discarded_events_are_removed_transitively():
         result = prune(config)
     assert [dep["id"] for dep in result["dependencies"]] == [13]
     assert result["dependencies"][0]["cancels"] == []
+
+
+def test_pinned_gradio_bundle_applies_layout_index_patch():
+    middleware = GradioLayoutIndexMiddleware(None)
+    assert middleware._patched is not None
+    payload, _ = middleware._patched
+    for original, replacement in middleware._PATCHES:
+        assert original.encode() not in payload
+        assert payload.count(replacement.encode()) == 1
