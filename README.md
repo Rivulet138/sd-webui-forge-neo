@@ -15,12 +15,16 @@ The name "Forge" is inspired by "Minecraft Forge". This project aims to become t
 
 <br>
 
-"**Neo**" mainly serves as an continuation for the "`latest`" version of Forge. This fork keeps the Neo feature set while upgrading its UI runtime to [Gradio](https://github.com/gradio-app/gradio) `6.34.0`. Additionally, this fork is focused on optimization and usability, with the main goal of being able to run the latest popular models via an easy-to-use GUI.
+"**Neo**" mainly serves as an continuation for the "`latest`" version of Forge, which was built on [Gradio](https://github.com/gradio-app/gradio) `4.40.0` before lllyasviel became too busy... Additionally, this fork is focused on optimization and usability, with the main goal of being able to run the latest popular models via an easy-to-use GUI.
 
 > [!Tip]
 > [How to Install](#installation)
 
 <br>
+
+## Gradio 6.34 migration
+
+This fork migrates the upstream Forge Classic `neo` branch (`a3900cad`) to Gradio `6.34.0`. It keeps the upstream built-in extensions and launchers; the changes focus on Gradio dependencies, UI integration, and generation/display behavior. Use a fresh environment when upgrading from the upstream Gradio 4 installation.
 
 ## Features [Dec.]
 > Most base features of the original [Automatic1111 Webui](https://github.com/AUTOMATIC1111/stable-diffusion-webui) should still function

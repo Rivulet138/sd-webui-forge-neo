@@ -1,117 +1,92 @@
-let currentWidth;
-let currentHeight;
-let arFrameTimeout;
+(function () {
+    const imageSelectors = [
+        "#img2img_image .forge-image-container img",
+        "#img2img_sketch .forge-image-container img",
+        "#img2maskimg .forge-image-container img",
+        "#inpaint_sketch .forge-image-container img",
+        "#img_inpaint_base [data-testid=image] img",
+    ];
+    let preview;
+    let previewImage;
+    let hideTimeout;
 
-function dimensionChange(e, is_width, is_height) {
-    if (is_width) {
-        currentWidth = e.target.value * 1.0;
-    }
-    if (is_height) {
-        currentHeight = e.target.value * 1.0;
-    }
-
-    let inImg2img = gradioApp().querySelector("#tab_img2img").style.display == "block";
-
-    if (!inImg2img) {
-        return;
-    }
-
-    let targetElement = null;
-
-    let tabIndex = get_tab_index("mode_img2img");
-    if (tabIndex == 0) {
-        // img2img
-        targetElement = gradioApp().querySelector("#img2img_image div.forge-image-container img");
-    } else if (tabIndex == 1) {
-        // Sketch
-        targetElement = gradioApp().querySelector("#img2img_sketch div.forge-image-container img");
-    } else if (tabIndex == 2) {
-        // Inpaint
-        targetElement = gradioApp().querySelector("#img2maskimg div.forge-image-container img");
-    } else if (tabIndex == 3) {
-        // Inpaint sketch
-        targetElement = gradioApp().querySelector("#inpaint_sketch div.forge-image-container img");
-    } else if (tabIndex == 4) {
-        // Inpaint upload
-        targetElement = gradioApp().querySelector("#img_inpaint_base div[data-testid=image] img");
+    function hidePreview() {
+        clearTimeout(hideTimeout);
+        previewImage = null;
+        if (preview) preview.style.display = "none";
     }
 
-    if (targetElement) {
-        let arPreviewRect = gradioApp().querySelector("#imageARPreview");
-        if (!arPreviewRect) {
-            arPreviewRect = document.createElement("div");
-            arPreviewRect.id = "imageARPreview";
-            gradioApp().appendChild(arPreviewRect);
+    function getVisibleTab() {
+        const tab = gradioApp().querySelector("#tab_img2img");
+        return tab?.getClientRects().length && getComputedStyle(tab).visibility === "visible" ? tab : null;
+    }
+
+    function getActiveImage(tab) {
+        if (!tab) return null;
+        const selector = imageSelectors[get_tab_index("mode_img2img")];
+        return selector ? tab.querySelector(selector) : null;
+    }
+
+    function readDimension(tab, id, input, component) {
+        if (component.id === id) return Number(input.value);
+        const control = tab.querySelector("#" + id);
+        const field = control?.querySelector('input[type="number"]') ?? control?.querySelector('input[type="range"]');
+        return Number(field?.value);
+    }
+
+    function showPreview({ target }) {
+        if (!target.matches?.('input[type="number"], input[type="range"]')) return;
+        const component = target.closest("#img2img_width, #img2img_height");
+        if (!component) return;
+
+        const tab = getVisibleTab();
+        const image = getActiveImage(tab);
+        if (!tab?.contains(target) || !image?.naturalWidth || !image.naturalHeight) {
+            hidePreview();
+            return;
         }
 
-        let viewportOffset = targetElement.getBoundingClientRect();
-        let viewportscale = Math.min(
-            targetElement.clientWidth / targetElement.width,
-            targetElement.clientHeight / targetElement.height,
-        );
-
-        let scaledx = targetElement.width * viewportscale;
-        let scaledy = targetElement.height * viewportscale;
-
-        let clientRectTop = viewportOffset.top + window.scrollY;
-        let clientRectLeft = viewportOffset.left + window.scrollX;
-        let clientRectCentreY = clientRectTop + targetElement.clientHeight / 2;
-        let clientRectCentreX = clientRectLeft + targetElement.clientWidth / 2;
-
-        let arscale = Math.min(scaledx / currentWidth, scaledy / currentHeight);
-        let arscaledx = currentWidth * arscale;
-        let arscaledy = currentHeight * arscale;
-
-        let arRectTop = clientRectCentreY - arscaledy / 2;
-        let arRectLeft = clientRectCentreX - arscaledx / 2;
-        let arRectWidth = arscaledx;
-        let arRectHeight = arscaledy;
-
-        arPreviewRect.style.top = arRectTop + "px";
-        arPreviewRect.style.left = arRectLeft + "px";
-        arPreviewRect.style.width = arRectWidth + "px";
-        arPreviewRect.style.height = arRectHeight + "px";
-
-        clearTimeout(arFrameTimeout);
-        arFrameTimeout = setTimeout(function () {
-            arPreviewRect.style.display = "none";
-        }, 2000);
-
-        arPreviewRect.style.display = "block";
-    }
-}
-
-onAfterUiUpdate(function () {
-    let arPreviewRect = gradioApp().querySelector("#imageARPreview");
-    if (arPreviewRect) {
-        arPreviewRect.style.display = "none";
-    }
-
-    let tabImg2img = gradioApp().querySelector("#tab_img2img");
-    if (tabImg2img) {
-        if (tabImg2img.style.display == "block") {
-            let inputs = gradioApp().querySelectorAll("input");
-            inputs.forEach(function (e) {
-                let is_width =
-                    (e.parentElement.id == "img2img_width" && e.type == "range") ||
-                    (e.parentElement.parentElement.parentElement.id == "img2img_width" && e.type == "number");
-                let is_height =
-                    (e.parentElement.id == "img2img_height" && e.type == "range") ||
-                    (e.parentElement.parentElement.parentElement.id == "img2img_height" && e.type == "number");
-
-                if ((is_width || is_height) && !e.classList.contains("scrollwatch")) {
-                    e.addEventListener("input", function (e) {
-                        dimensionChange(e, is_width, is_height);
-                    });
-                    e.classList.add("scrollwatch");
-                }
-                if (is_width) {
-                    currentWidth = e.value * 1.0;
-                }
-                if (is_height) {
-                    currentHeight = e.value * 1.0;
-                }
-            });
+        const width = readDimension(tab, "img2img_width", target, component);
+        const height = readDimension(tab, "img2img_height", target, component);
+        const rect = image.getBoundingClientRect();
+        const { visibility, objectFit } = getComputedStyle(image);
+        if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0 ||
+            !rect.width || !rect.height || visibility !== "visible") {
+            hidePreview();
+            return;
         }
+
+        let imageWidth = rect.width;
+        let imageHeight = rect.height;
+        // Gradio's upload preview centers the image inside a potentially letterboxed element.
+        if (objectFit === "contain" || objectFit === "scale-down") {
+            const containScale = Math.min(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
+            const scale = objectFit === "scale-down" ? Math.min(1, containScale) : containScale;
+            imageWidth = image.naturalWidth * scale;
+            imageHeight = image.naturalHeight * scale;
+        }
+
+        const scale = Math.min(imageWidth / width, imageHeight / height);
+        const frameWidth = width * scale;
+        const frameHeight = height * scale;
+        if (!preview?.isConnected) {
+            preview = document.createElement("div");
+            preview.id = "imageARPreview";
+            gradioApp().appendChild(preview);
+        }
+        preview.style.width = frameWidth + "px";
+        preview.style.height = frameHeight + "px";
+        preview.style.left = rect.left + window.scrollX + (rect.width - frameWidth) / 2 + "px";
+        preview.style.top = rect.top + window.scrollY + (rect.height - frameHeight) / 2 + "px";
+        preview.style.display = "block";
+        previewImage = image;
+
+        clearTimeout(hideTimeout);
+        hideTimeout = setTimeout(hidePreview, 2000);
     }
-});
+
+    onUiLoaded(() => gradioApp().addEventListener("input", showPreview));
+    onUiUpdate(() => {
+        if (previewImage && getActiveImage(getVisibleTab()) !== previewImage) hidePreview();
+    });
+})();

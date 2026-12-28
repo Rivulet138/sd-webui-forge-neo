@@ -4,7 +4,6 @@ import json
 import os
 import re
 from ast import literal_eval
-from functools import partial
 from typing import Any
 
 import gradio as gr
@@ -91,9 +90,9 @@ def _parse_info(output: gr.components.Component, key: str, params: dict[str, Any
         try:
             valtype = type(output.value)
 
-            if valtype == bool and v == "False":
+            if valtype is bool and v == "False":
                 val = False
-            elif valtype == int:
+            elif valtype is int:
                 val = float(v)
             else:
                 val = valtype(v)
@@ -117,8 +116,9 @@ def image_from_url_text(filedata) -> Image.Image:
     if isinstance(filedata, dict) and filedata.get("is_file", False):
         filename = filedata["name"]
 
-    elif isinstance(filedata, tuple) and len(filedata) == 2:  # Gradio 4 sends images from Gallery as a list of tuples
-        return filedata[0]
+    elif isinstance(filedata, tuple) and len(filedata) == 2:  # Preprocessed Gallery entry (media, caption)
+        image = filedata[0]
+        return image if isinstance(image, Image.Image) else None
 
     if filename:
         is_in_right_dir = ui_tempdir.check_tmp_file(shared.demo, filename)
@@ -168,27 +168,7 @@ def _connect_paste_params_buttons(binding: ParamBinding):
     dest_width: gr.Slider = next(iter([field for field, name in fields if name == "Size-1"] if fields else []), None)
     dest_height: gr.Slider = next(iter([field for field, name in fields if name == "Size-2"] if fields else []), None)
 
-    if binding.source_image_component and dest_image:
-        need_dimensions: bool = binding.tabname != "inpaint" and (dest_width and dest_height)
-
-        if isinstance(binding.source_image_component, gr.Gallery):
-            func = send_image_and_dimensions if need_dimensions else image_from_url_text
-            jsfunc = "extract_image_from_gallery"
-        else:
-            func = send_image_and_dimensions if need_dimensions else lambda x: x
-            jsfunc = None
-
-        binding.paste_button.click(
-            fn=func,
-            inputs=[binding.source_image_component],
-            outputs=[dest_image, dest_width, dest_height] if need_dimensions else [dest_image],
-            show_progress=False,
-            js=jsfunc,
-        )
-
-    if binding.source_text_component is not None and fields is not None:
-        connect_paste(binding.paste_button, fields, binding.source_text_component, override_settings, binding.tabname, negative_prompt_component=binding.negative_prompt_component)
-
+    target_fields = []
     if binding.source_tabname is not None and fields is not None:
         paste_field_names = [
             *["Prompt", "Negative prompt", "Steps", "Face restoration"],
@@ -197,45 +177,71 @@ def _connect_paste_params_buttons(binding: ParamBinding):
             *binding.paste_field_names,
         ]
 
-        if isinstance(binding.source_image_component, gr.Gallery) and shared.opts.send_image_info_not_ui:
+        target_fields = [(field, name) for field, name in fields if name in paste_field_names]
 
-            def read_infotext(x: Any, paste_fields: list[tuple]) -> list[gr.update]:
-                image: Image.Image = x if isinstance(x, Image.Image) else image_from_url_text(x)
-                if image is None:
-                    return [gr.skip() for _ in paste_fields]
+    source_image = binding.source_image_component
+    need_dimensions = dest_image is not None and binding.tabname != "inpaint" and dest_width is not None and dest_height is not None
+    use_infotext = isinstance(source_image, gr.Gallery) and shared.opts.send_image_info_not_ui and bool(target_fields)
+    event = None
+    if isinstance(source_image, gr.Gallery):
+        image_outputs = [dest_image] if dest_image is not None else []
+        if need_dimensions:
+            image_outputs.extend([dest_width, dest_height])
+        def send_gallery_image(gallery):
+            image = image_from_url_text(gallery)
+            outputs = []
+            if image is None:
+                outputs = [gr.skip() for _ in image_outputs]
+            elif need_dimensions:
+                outputs = list(send_image_and_dimensions(image))
+            elif image_outputs:
+                # Keep the original file metadata for PNG Info.
+                outputs = [(getattr(image, "filename", None) or image) if binding.tabname == "pnginfo" else image]
 
-                info, _ = images.read_info_from_image(image)
-                if not info:
-                    return [gr.skip() for _ in paste_fields]
+            if use_infotext:
+                info, _ = images.read_info_from_image(image) if image is not None else (None, None)
+                if info:
+                    params = parse_generation_parameters(info)
+                    script_callbacks.infotext_pasted_callback(info, params)
+                    outputs.extend(_parse_info(field, key, params) for field, key in target_fields)
+                else:
+                    outputs.extend(gr.skip() for _ in target_fields)
 
-                params = parse_generation_parameters(info)
-                script_callbacks.infotext_pasted_callback(info, params)
+            return outputs[0] if len(outputs) == 1 else outputs
 
-                res = []
-                for output, key in paste_fields:
-                    res.append(_parse_info(output, key, params))
+        outputs = image_outputs + ([field for field, _ in target_fields] if use_infotext else [])
+        if outputs:
+            jsfunc = "extract_image_from_gallery"
+            if source_image.elem_id:
+                gallery_id = json.dumps(source_image.elem_id)
+                jsfunc = f"(gallery) => extract_image_from_gallery(gallery, {gallery_id})"
+            event = binding.paste_button.click(fn=send_gallery_image, inputs=[source_image], outputs=outputs, show_progress="hidden", js=jsfunc)
 
-                return res
+    elif source_image is not None and dest_image is not None:
+        event = binding.paste_button.click(
+            fn=send_image_and_dimensions if need_dimensions else lambda x: x,
+            inputs=[source_image],
+            outputs=[dest_image, dest_width, dest_height] if need_dimensions else [dest_image],
+            show_progress="hidden",
+        )
 
-            binding.paste_button.click(
-                fn=partial(read_infotext, paste_fields=[(field, name) for field, name in fields if name in paste_field_names]),
-                inputs=[binding.source_image_component],
-                outputs=[field for field, name in fields if name in paste_field_names],
-                js="extract_image_from_gallery",
-                show_progress=False,
-            ).then(fn=None, _js=f"switch_to_{binding.tabname}")
+    if binding.source_text_component is not None and fields is not None:
+        connect_paste(binding.paste_button, fields, binding.source_text_component, override_settings, binding.tabname, negative_prompt_component=binding.negative_prompt_component)
 
-        else:
-            binding.paste_button.click(
-                fn=lambda *x: x,
-                inputs=[field for field, name in paste_fields[binding.source_tabname]["fields"] if name in paste_field_names],
-                outputs=[field for field, name in fields if name in paste_field_names],
-                show_progress=False,
-            ).then(fn=None, _js=f"switch_to_{binding.tabname}")
+    if target_fields and not use_infotext:
+        source_fields = [field for field, name in paste_fields[binding.source_tabname]["fields"] if name in paste_field_names]
+        event = (event.success if event else binding.paste_button.click)(
+            fn=lambda *x: x[0] if len(x) == 1 else x,
+            inputs=source_fields,
+            outputs=[field for field, _ in target_fields],
+            show_progress="hidden",
+        )
 
-    elif binding.negative_prompt_component is None:
-        # The guarded top-row buttons are already on the destination tab.
-        binding.paste_button.click(fn=None, _js=f"switch_to_{binding.tabname}")
+    if binding.negative_prompt_component is None:
+        switch_tab = f"switch_to_{binding.tabname}"
+        if binding.tabname == "pnginfo":
+            switch_tab = '() => { gradioApp().getElementById("tab_pnginfo-button")?.click(); return []; }'
+        (event.success if event else binding.paste_button.click)(fn=None, js=switch_tab)
 
 
 def connect_paste_params_buttons():
@@ -325,7 +331,7 @@ def _populate_defaults(res: dict):
         res["Schedule type"] = "Simple"
 
     if "RNG" not in res:
-        res["RNG"] = "CPU"
+        res["RNG"] = "GPU"
 
     if "Hires resize-1" not in res:
         res["Hires resize-1"] = 0

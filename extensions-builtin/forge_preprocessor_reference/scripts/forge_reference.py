@@ -1,9 +1,9 @@
 import torch
 
-from backend import attention
-from backend.sampling.sampling_function import sampling_function_inner
-from modules_forge.shared import add_supported_preprocessor
 from modules_forge.supported_preprocessor import Preprocessor, PreprocessorParameter
+from modules_forge.shared import add_supported_preprocessor
+from backend.sampling.sampling_function import sampling_function_inner
+from backend import attention
 
 
 def sdp(q, k, v, transformer_options):
@@ -18,7 +18,7 @@ def adain(x, target_std, target_mean):
         return x
 
     std, mean = torch.std_mean(x, dim=(2, 3), keepdim=True, correction=0)
-    return (((x - mean) / std.clamp_min(torch.finfo(std.dtype).tiny)) * target_std) + target_mean
+    return (((x - mean) / std) * target_std) + target_mean
 
 
 def zero_cat(a, b, dim):
@@ -70,7 +70,6 @@ class PreprocessorReference(Preprocessor):
         sigma_max = unet.model.predictor.percent_to_sigma(start_percent)
         sigma_min = unet.model.predictor.percent_to_sigma(end_percent)
 
-        self.is_recording_style = False
         self.recorded_attn1 = {}
         self.recorded_h = {}
 
@@ -80,17 +79,11 @@ class PreprocessorReference(Preprocessor):
                 return model, x, timestep, uncond, cond, cond_scale, model_options, seed
 
             self.is_recording_style = True
-            self.recorded_attn1.clear()
-            self.recorded_h.clear()
-            try:
-                xt = latent_image.to(x) + torch.randn(x.size(), dtype=x.dtype, generator=gen_cpu).to(x) * sigma
-                sampling_function_inner(model, xt, timestep, uncond, cond, 1, model_options, seed)
-            except BaseException:
-                self.recorded_attn1.clear()
-                self.recorded_h.clear()
-                raise
-            finally:
-                self.is_recording_style = False
+
+            xt = latent_image.to(x) + torch.randn(x.size(), dtype=x.dtype, generator=gen_cpu).to(x) * sigma
+            sampling_function_inner(model, xt, timestep, uncond, cond, 1, model_options, seed)
+
+            self.is_recording_style = False
 
             return model, x, timestep, uncond, cond, cond_scale, model_options, seed
 

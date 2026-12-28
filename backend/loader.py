@@ -9,11 +9,7 @@ if TYPE_CHECKING:
 
 import torch
 import yaml
-
-try:
-    from transformers.modeling_utils import no_init_weights
-except ImportError:
-    from transformers.initialization import no_init_weights
+from transformers.initialization import no_init_weights
 
 import backend.args
 from backend import memory_management, utils

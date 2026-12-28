@@ -97,19 +97,22 @@ class Toprow:
             _container.__enter__()
 
             with gr.Row(elem_id=f"{self.id_part}_prompt_row", elem_classes=["prompt-row"]):
-                self.prompt = gr.Textbox(label="Prompt", elem_id=f"{self.id_part}_prompt", placeholder="Prompt\n(Ctrl+Enter to Generate ; Alt+Enter to Skip ; Esc to Interrupt)", **prompt_options)
-                self.prompt_img = gr.File(elem_id=f"{self.id_part}_prompt_image", file_count="single", type="binary", visible=False)
+                self.prompt = gr.Textbox(value="", label="Prompt", elem_id=f"{self.id_part}_prompt", placeholder="Prompt\n(Ctrl+Enter to Generate ; Alt+Enter to Skip ; Esc to Interrupt)", **prompt_options)
+                self.prompt_img = gr.File(file_count="single", type="binary", visible=False)
 
             with gr.Row(elem_id=f"{self.id_part}_neg_prompt_row", elem_classes=["prompt-row"]):
-                self.negative_prompt = gr.Textbox(label="Negative Prompt", elem_id=f"{self.id_part}_neg_prompt", placeholder="Negative Prompt\n(Ctrl+Enter to Generate ; Alt+Enter to Skip ; Esc to Interrupt)", **prompt_options)
+                self.negative_prompt = gr.Textbox(value="", label="Negative Prompt", elem_id=f"{self.id_part}_neg_prompt", placeholder="Negative Prompt\n(Ctrl+Enter to Generate ; Alt+Enter to Skip ; Esc to Interrupt)", **prompt_options)
 
             _container.__exit__()
 
-        self.prompt_img.change(
+        self.prompt_img.upload(
             fn=modules.images.image_data,
             inputs=[self.prompt_img],
-            outputs=[self.prompt, self.prompt_img],
-            show_progress=False,
+            outputs=[self.prompt],
+            api_name=f"{self.id_part}_prompt_file",
+            api_visibility="undocumented",
+            show_progress="hidden",
+            queue=False,
         )
 
     def create_submit_box(self):
@@ -128,9 +131,9 @@ class Toprow:
                 else:
                     shared.state.interrupt()
 
-            self.skip.click(fn=shared.state.skip)
-            self.interrupt.click(fn=interrupt_function, _js='function(){ showSubmitInterruptingPlaceholder("' + self.id_part + '"); }')
-            self.interrupting.click(fn=interrupt_function)
+            self.skip.click(fn=shared.state.skip, queue=False, show_progress="hidden")
+            self.interrupt.click(fn=interrupt_function, js=f'() => {{ showSubmitInterruptingPlaceholder("{self.id_part}"); }}', queue=False, show_progress="hidden")
+            self.interrupting.click(fn=interrupt_function, queue=False, show_progress="hidden")
 
     def create_tools_row(self):
         with gr.Row(elem_id=f"{self.id_part}_tools"):
@@ -144,7 +147,7 @@ class Toprow:
             self.clear_prompt_button = ToolButton(value=clear_prompt_symbol, elem_id=f"{self.id_part}_clear_prompt", tooltip="Clear prompt")
             self.apply_styles = ToolButton(value=ui_prompt_styles.styles_materialize_symbol, elem_id=f"{self.id_part}_style_apply", tooltip="Apply all selected styles to prompts. Strips comments, if enabled.")
 
-            self.restore_progress_button = ToolButton(value=restore_progress_symbol, elem_id=f"{self.id_part}_restore_progress", visible=False, tooltip="Restore progress")
+            self.restore_progress_button = ToolButton(value=restore_progress_symbol, elem_id=f"{self.id_part}_restore_progress", visible="hidden", tooltip="Restore progress")
 
             self.token_counter = gr.HTML(value="<span>0/75</span>", elem_id=f"{self.id_part}_token_counter", elem_classes=["token-counter"])
             self.token_button = gr.Button(visible=False, elem_id=f"{self.id_part}_token_button")

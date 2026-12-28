@@ -1,3 +1,37 @@
+(function guardGradioUIRevision() {
+    const revision = window.forgeUIRevision;
+    const config = window.gradio_config;
+    if (!revision || !config) return;
+
+    const root = new URL(config.root || ".", document.baseURI);
+    const prefix = root.pathname.replace(/\/$/, "") + config.api_prefix;
+    const fetch = window.fetch.bind(window);
+    let reloading = false;
+
+    window.fetch = async (input, options) => {
+        const request = input instanceof Request ? input : null;
+        if ((options?.method ?? request?.method)?.toUpperCase() !== "POST") return fetch(input, options);
+
+        const url = new URL(request?.url ?? input, document.baseURI);
+        const path = url.pathname.replace(/\/$/, "");
+        if (url.origin !== window.location.origin || !path.startsWith(prefix + "/")) return fetch(input, options);
+
+        const endpoint = path.slice(prefix.length);
+        if (endpoint !== "/queue/join" && endpoint !== "/cancel" && endpoint !== "/component_server" &&
+            !endpoint.startsWith("/run/") && !endpoint.startsWith("/api/")) return fetch(input, options);
+
+        const headers = new Headers(options?.headers ?? request?.headers);
+        headers.set("X-Forge-UI-Revision", revision);
+        const response = await fetch(input, {...options, headers});
+        if (!reloading && response.status === 409 && response.headers.get("X-Forge-UI-Stale") === "1") {
+            reloading = true;
+            if (typeof isReloading !== "undefined") isReloading = true;
+            window.location.reload();
+        }
+        return response;
+    };
+})();
+
 function gradioApp() {
     const elems = document.getElementsByTagName("gradio-app");
     const elem = elems.length == 0 ? document : elems[0];
@@ -21,7 +55,22 @@ function get_uiCurrentTab() {
  * Get the first currently visible top-level UI tab content (e.g. the div hosting the "txt2img" UI).
  */
 function get_uiCurrentTabContent() {
-    return gradioApp().querySelector('#tabs > .tabitem[id^=tab_]:not([style*="display: none"])');
+    const panel = get_uiCurrentTab()?.getAttribute("aria-controls");
+    return panel ? gradioApp().getElementById(panel) : null;
+}
+
+/**
+ * Get the tab list for a UI tab component by its element ID.
+ */
+function get_uiTabList(id) {
+    return gradioApp().getElementById(id)?.querySelector('[role="tablist"]') ?? null;
+}
+
+/**
+ * Get the accessible tab buttons for a UI tab component by its element ID.
+ */
+function get_uiTabButtons(id) {
+    return get_uiTabList(id)?.querySelectorAll('button[role="tab"]') ?? [];
 }
 
 const uiUpdateCallbacks = [];
@@ -148,34 +197,35 @@ document.addEventListener("keydown", function (e) {
     const isEsc = e.key === "Escape";
 
     if (!((isCtrlKey && isEnter) || (isAltKey && isEnter) || isEsc)) return;
+    if (e.defaultPrevented) return;
+    if (document.getElementById("lightboxModal")?.style.display === "flex") return;
 
     const tabContent = get_uiCurrentTabContent();
+    if (!tabContent) return;
     const generateButton = tabContent.querySelector("button[id$=_generate]");
     const interruptButton = tabContent.querySelector("button[id$=_interrupt]");
+    const interruptingButton = tabContent.querySelector("button[id$=_interrupting]");
     const skipButton = tabContent.querySelector("button[id$=_skip]");
+    const generationBox = generateButton?.closest(".generate-box");
+    const state = generationBox?.dataset.generationState;
+    const activeInterrupt = state === "running" ? interruptButton : state === "interrupting" ? interruptingButton : null;
 
     if (isCtrlKey && isEnter) {
+        if (!generateButton) return;
         e.preventDefault();
 
-        if (interruptButton.style.display === "block") {
-            interruptButton.click();
-            if (opts.ctrl_enter_interrupt) return;
-
-            if (window._interruptObserver) window._interruptObserver.disconnect();
-            window._interruptObserver = new MutationObserver((mutationList, observer) => {
-                for (const mutation of mutationList) {
-                    if (mutation.type === "attributes" && mutation.attributeName === "style") {
-                        if (interruptButton.style.display === "none") {
-                            generateButton.click();
-                            observer.disconnect();
-                            window._interruptObserver = null;
-                            break;
-                        }
-                    }
-                }
-            });
-
-            window._interruptObserver.observe(interruptButton, { attributes: true });
+        if (activeInterrupt) {
+            if (!opts.ctrl_enter_interrupt) {
+                window._interruptObserver?.disconnect();
+                window._interruptObserver = new MutationObserver((_, observer) => {
+                    if (generationBox.dataset.generationState !== "idle") return;
+                    observer.disconnect();
+                    window._interruptObserver = null;
+                    generateButton.click();
+                });
+                window._interruptObserver.observe(generationBox, {attributes: true, attributeFilter: ["data-generation-state"]});
+            }
+            activeInterrupt.click();
         } else {
             generateButton.click();
         }
@@ -184,6 +234,7 @@ document.addEventListener("keydown", function (e) {
     }
 
     if (isAltKey && isEnter) {
+        if (!skipButton || !activeInterrupt) return;
         e.preventDefault();
         skipButton.click();
         return;
@@ -191,14 +242,11 @@ document.addEventListener("keydown", function (e) {
 
     if (isEsc) {
         const globalPopup = document.querySelector(".global-popup");
-        const lightboxModal = document.querySelector("#lightboxModal");
-
         const isPopupActive = globalPopup && globalPopup.style.display !== "none";
-        const isLightboxFocused = document.activeElement === lightboxModal;
 
-        if (!isPopupActive && !isLightboxFocused && interruptButton.style.display === "block") {
+        if (!isPopupActive && activeInterrupt) {
             e.preventDefault();
-            interruptButton.click();
+            activeInterrupt.click();
         }
     }
 });

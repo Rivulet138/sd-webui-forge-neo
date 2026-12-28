@@ -1,3 +1,7 @@
+/* temporary fix to load default gradio font in frontend instead of backend */
+
+@import url("/gradio_api/file=modules/web/css/sourcesanspro.css");
+
 /* general gradio fixes */
 
 :root,
@@ -212,8 +216,20 @@ div.block.gradio-accordion {
 }
 
 input[type="checkbox"].input-accordion-checkbox {
-    vertical-align: sub;
-    margin-right: 0.5em;
+    position: absolute;
+    inset-block-start: calc(8px + 0.2em);
+    inset-inline-start: 8px;
+    z-index: 1;
+    appearance: auto;
+    accent-color: var(--color-accent);
+    width: 1em;
+    height: 1em;
+    margin: 0;
+    cursor: pointer;
+}
+
+.input-accordion-checkbox + button.label-wrap {
+    padding-inline-start: 1.5em;
 }
 
 /* txt2img/img2img specific */
@@ -316,21 +332,48 @@ input[type="checkbox"].input-accordion-checkbox {
     min-height: 4.5em;
 }
 
-#txt2img_generate,
-#img2img_generate {
-    min-height: 4.5em;
-}
-
 .generate-box-compact #txt2img_generate,
 .generate-box-compact #img2img_generate {
     min-height: 3em;
 }
 
-@media screen and (min-width: 2500px) {
+.generate-box > button[id$="_generate"][aria-busy="true"] {
+    cursor: progress;
+}
 
-    #txt2img_gallery,
-    #img2img_gallery {
-        min-height: 768px;
+.generate-box > button[id$="_generate"][aria-busy="true"]::after {
+    content: "";
+    width: 0.9em;
+    height: 0.9em;
+    margin-inline-start: 0.5em;
+    border: 2px solid currentColor;
+    border-inline-end-color: transparent;
+    border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .generate-box > button[id$="_generate"][aria-busy="true"]::after {
+        animation: forge-generate-preparing 0.8s linear infinite;
+    }
+}
+
+@keyframes forge-generate-preparing {
+    to { transform: rotate(360deg); }
+}
+
+.forge-output-gallery {
+    --forge-gallery-height: min(320px, 55vh);
+}
+
+@media screen and (min-width: 1280px) {
+    .forge-output-gallery {
+        --forge-gallery-height: 450px;
+    }
+}
+
+@media screen and (min-width: 2500px) {
+    :is(#txt2img_gallery, #img2img_gallery).forge-output-gallery {
+        --forge-gallery-height: 768px;
     }
 }
 
@@ -357,11 +400,23 @@ input[type="checkbox"].input-accordion-checkbox {
     position: relative;
 }
 
+.generate-box:is([data-generation-state="running"], [data-generation-state="interrupting"]) > button[id$="_generate"] {
+    visibility: hidden;
+}
+
+.generate-box[data-generation-state="running"] > .generate-box-interrupt,
+.generate-box[data-generation-state="interrupting"] > .generate-box-interrupting,
+.generate-box:is([data-generation-state="running"], [data-generation-state="interrupting"]) > .generate-box-skip {
+    display: flex;
+}
+
 .gradio-button.generate-box-skip,
 .gradio-button.generate-box-interrupt,
 .gradio-button.generate-box-interrupting {
     position: absolute;
+    top: 0;
     width: 50%;
+    min-width: 0;
     height: 100%;
     display: none;
     background: var(--button-secondary-background-fill);
@@ -577,11 +632,22 @@ div.toprow-compact-tools {
 }
 
 #settings_search {
-    position: sticky;
-    top: 1em;
-    z-index: 2;
-    background: var(--body-background-fill);
     margin-top: 0 !important;
+}
+
+#settings .settings-section {
+    display: none;
+    min-width: 0;
+    padding-inline: 0;
+}
+
+#settings .settings-section.settings-section-active,
+#settings.settings-show-all .settings-section {
+    display: block;
+}
+
+#settings .settings-section .settings-search-miss {
+    display: none;
 }
 
 #settings>div.tab-nav button {
@@ -612,6 +678,26 @@ div.toprow-compact-tools {
     text-decoration: underline;
     cursor: default;
     user-select: none;
+}
+
+@media (max-width: 700px) {
+    #settings {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    #settings>div,
+    #settings>div.tab-nav {
+        grid-column: 1;
+        padding-inline: 0;
+    }
+
+    #settings>div.tab-nav {
+        grid-row: 1;
+        max-height: 12rem;
+        overflow-y: auto;
+        border-right: 0;
+        border-bottom: 1px solid var(--border-color-primary);
+    }
 }
 
 #settings_result {
@@ -704,10 +790,17 @@ table.popup-table .link {
     position: absolute;
     height: 20px;
     background: var(--button-secondary-background-fill);
-    border-radius: 3px !important;
+    border-radius: 3px;
     top: -14px;
-    left: 0px;
+    left: 0;
     width: 100%;
+    overflow: hidden;
+}
+
+.progressDiv-output {
+    position: relative;
+    top: auto;
+    flex: none;
 }
 
 .progress-container {
@@ -723,33 +816,44 @@ table.popup-table .link {
 }
 
 .progressDiv .progress {
-    width: 0%;
-    height: 20px;
+    height: 100%;
     background: var(--color-accent);
-    color: white;
+    border-radius: inherit;
+    opacity: 0.65;
+}
+
+.progress-status {
+    position: absolute;
+    inset: 0;
+    padding-inline: 0.5em;
+    color: var(--body-text-color);
     font-weight: bold;
     line-height: 20px;
-    text-align: right;
-    border-radius: 3px;
-    overflow: visible;
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
-    padding: 0 0.5em;
+}
+
+.live-preview-anchor {
+    position: relative;
+    isolation: isolate;
 }
 
 .livePreview {
     position: absolute;
-    z-index: 300;
+    inset: 0;
+    z-index: var(--layer-3, 30);
+    display: grid;
     background: var(--background-fill-primary);
-    width: 100%;
-    height: 100%;
 }
 
 .livePreview img {
-    position: absolute;
+    grid-area: 1 / 1;
     object-fit: contain;
     width: 100%;
-    height: calc(100% - 60px);
-    /* to match gradio's height */
+    height: 100%;
+    min-height: 0;
 }
 
 /* fullscreen popup (ie in Lora's (i) button) */
@@ -834,7 +938,8 @@ table.popup-table .link {
     transition: 0.2s ease background-color;
 }
 
-.modalControls:hover {
+.modalControls:hover,
+.modalControls:focus-within {
     background-color: rgba(0, 0, 0, var(--sd-webui-modal-lightbox-toolbar-opacity));
 }
 
@@ -842,7 +947,25 @@ table.popup-table .link {
     margin-left: auto;
 }
 
-.modalControls span {
+#lightboxModal button {
+    background: transparent;
+    border: 0;
+    font-family: inherit;
+    line-height: inherit;
+}
+
+#lightboxModal button[hidden] {
+    display: none;
+}
+
+#lightboxModal button:focus-visible {
+    outline: 2px solid white;
+    outline-offset: 2px;
+}
+
+#lightboxModal .modalControls button {
+    padding: 0;
+    text-align: start;
     color: white;
     text-shadow: 0px 0px 0.25em black;
     font-size: 35px;
@@ -851,8 +974,8 @@ table.popup-table .link {
     width: 1em;
 }
 
-.modalControls span:hover,
-.modalControls span:focus {
+#lightboxModal .modalControls button:hover,
+#lightboxModal .modalControls button:focus-visible {
     color: #999;
     text-decoration: none;
 }
@@ -892,8 +1015,8 @@ table.popup-table .link {
     border-radius: 3px 0 0 3px;
 }
 
-.modalPrev:hover,
-.modalNext:hover {
+#lightboxModal .modalPrev:is(:hover, :focus-visible),
+#lightboxModal .modalNext:is(:hover, :focus-visible) {
     background-color: rgba(0, 0, 0, 0.8);
 }
 
@@ -915,7 +1038,8 @@ table.popup-table .link {
     .modalNext:hover,
     .modalControls:hover~.modalPrev,
     .modalControls:hover~.modalNext,
-    .modalControls:hover .cursor {
+    .modalControls:hover .cursor,
+    #lightboxModal button:focus-visible {
         opacity: 1;
     }
 

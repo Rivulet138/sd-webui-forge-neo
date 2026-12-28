@@ -1,5 +1,4 @@
 import logging
-import math
 import re
 
 from networks import available_network_aliases
@@ -31,12 +30,7 @@ class LoRAControl(scripts.Script):
 
     @staticmethod
     def _parse_schedule(syntax: str) -> list[tuple[float, float]]:
-        schedule = [(float(weight), float(time)) for weight, time in (chunk.split("@") for chunk in syntax.split(","))]
-        if len(schedule) < 2 or any(not math.isfinite(value) for point in schedule for value in point):
-            raise ValueError("Expected at least two finite weight@time points")
-        if any(left[1] > right[1] for left, right in zip(schedule, schedule[1:])):
-            raise ValueError("Schedule times must be nondecreasing")
-        return schedule
+        return [tuple(map(float, chunk.split("@"))) for chunk in syntax.split(",")]
 
     def before_process(self, p: StableDiffusionProcessing):
         self.mapping.clear()
@@ -51,13 +45,14 @@ class LoRAControl(scripts.Script):
             ctl = True
 
             alias: str = m.group(1)
+            lora: str = available_network_aliases[alias].filename
+
             try:
-                lora: str = available_network_aliases[alias].filename
-                schedule = self._parse_schedule(m.group(2))
-            except (KeyError, ValueError):
+                self.mapping[lora] = self._parse_schedule(m.group(2))
+                assert len(self.mapping[lora]) > 1
+            except Exception:
                 logger.error(f'Invalid Syntax for "{alias}": "{m.group(2)}"')
                 continue
-            self.mapping[lora] = schedule
 
         if ctl and not dynamic_args.online_lora:
             logger.error("LoRA Control requires on-the-fly Patching")
@@ -80,9 +75,7 @@ class LoRAControl(scripts.Script):
                     if lora.name != name:
                         continue
 
-                    if t < schedule[0][1]:
-                        w = schedule[0][0]
-                    elif schedule[-1][1] <= t:
+                    if schedule[-1][1] <= t:
                         w = schedule[-1][0]
                     else:
                         for i in range(len(schedule) - 1):

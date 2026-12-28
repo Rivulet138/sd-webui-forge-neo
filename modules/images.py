@@ -889,22 +889,17 @@ def read_info_from_image(image: Image.Image) -> tuple[str | None, dict]:
 def image_data(data):
     import gradio as gr
 
-    try:
-        image = read(io.BytesIO(data))
-        textinfo, _ = read_info_from_image(image)
-        return textinfo, None
-    except Exception:
-        pass
+    if not data or len(data) > 32 * 1024 * 1024:
+        return gr.skip()
 
     try:
-        text = data.decode("utf8")
-        assert len(text) < 10000
-        return text, None
-
+        # The browser handles explicit text files. A corrupt image must not
+        # replace the current prompt just because its bytes happen to be UTF-8.
+        with read(io.BytesIO(data)) as image:
+            textinfo, _ = read_info_from_image(image)
+            return textinfo if textinfo else gr.skip()
     except Exception:
-        pass
-
-    return gr.skip(), None
+        return gr.skip()
 
 
 def flatten(img, bgcolor):

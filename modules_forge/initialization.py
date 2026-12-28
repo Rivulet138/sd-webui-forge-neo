@@ -1,9 +1,18 @@
 import os
 import sys
+import tempfile
+from pathlib import Path
 
 from modules.timer import startup_timer
 
 INITIALIZED = False
+
+
+def configure_gradio_environment():
+    # Avoid repeatedly resolving Gradio's default cache path during component creation.
+    os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
+    if not os.environ.get("GRADIO_TEMP_DIR"):
+        os.environ["GRADIO_TEMP_DIR"] = str((Path(tempfile.gettempdir()) / "gradio").resolve())
 
 
 def initialize_forge():
@@ -18,6 +27,7 @@ def initialize_forge():
 
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
     os.environ["DO_NOT_TRACK"] = "1"
+    configure_gradio_environment()
 
     if os.name == "nt":
         os.environ["MIMALLOC_PURGE_DELAY"] = "0"

@@ -1,88 +1,85 @@
 // A full size 'lightbox' preview modal shown when left clicking on gallery previews
+let lightboxGallery = null;
+let lightboxSource = null;
+let lightboxFocus = null;
+let lightboxIsLive = false;
+
 function closeModal() {
-    gradioApp().getElementById("lightboxModal").style.display = "none";
+    if (!lightboxGallery) return;
+    const modal = document.getElementById("lightboxModal");
+    const gallery = lightboxGallery.isConnected ? lightboxGallery : gradioApp().getElementById(lightboxGallery.id);
+    const focusedResult = lightboxSource?.isConnected && lightboxSource !== document.body
+        ? lightboxSource
+        : gallery?.querySelector("button.media-button") ?? selected_gallery_button(gallery ?? null);
+    lightboxSource = lightboxGallery = lightboxFocus = null;
+    modal.style.display = "none";
+    focusedResult?.focus();
 }
 
-function showModal(event) {
-    const source = event.target || event.srcElement;
-    const modalImage = gradioApp().getElementById("modalImage");
-    const modalToggleLivePreviewBtn = gradioApp().getElementById("modal_toggle_live_preview");
-    modalToggleLivePreviewBtn.innerHTML = opts.js_live_preview_in_modal_lightbox ? "&#x1F5C7;" : "&#x1F5C6;";
-    const lb = gradioApp().getElementById("lightboxModal");
-    modalImage.src = source.src;
+function lightboxSaveButton() {
+    if (lightboxIsLive || !lightboxGallery || !["txt2img_gallery", "img2img_gallery"].includes(lightboxGallery.id)) return null;
+    return gradioApp().getElementById("save_" + lightboxGallery.id.slice(0, -"_gallery".length));
+}
+
+function showModal(source, gallery) {
+    const modalImage = document.getElementById("modalImage");
+    const modal = document.getElementById("lightboxModal");
+    if (!modalImage || !modal) return false;
+    lightboxGallery = gallery;
+    lightboxSource = source.closest("button") ?? gradioApp().activeElement ?? document.activeElement;
+    updateLivePreviewToggle();
+    setLightboxImage(source, source.matches(".livePreview > img"));
+    modalZoomSet(modalImage, opts.js_modal_lightbox_initially_zoomed);
+    modal.style.display = "flex";
+    modal.querySelector(".modalClose").focus();
+    return true;
+}
+
+function setLightboxImage(source, isLive = lightboxIsLive) {
+    const src = source?.currentSrc || source?.src;
+    if (!src) return;
+    lightboxIsLive = isLive;
+    const modalImage = document.getElementById("modalImage");
+    const modal = document.getElementById("lightboxModal");
+    const save = document.getElementById("modal_save");
+    const hideSave = !lightboxSaveButton();
+    if (save.hidden !== hideSave) {
+        if (hideSave && document.activeElement === save) modal.querySelector(".modalClose").focus();
+        save.hidden = hideSave;
+    }
+    if (modalImage.src !== src) modalImage.src = src;
     if (modalImage.style.display === "none") {
-        lb.style.setProperty("background-image", "url(" + source.src + ")");
+        modal.style.setProperty("background-image", `url("${src}")`);
     }
-    lb.style.display = "flex";
-    lb.focus();
-
-    const tabTxt2Img = gradioApp().getElementById("tab_txt2img");
-    const tabImg2Img = gradioApp().getElementById("tab_img2img");
-    // show the save button in modal only on txt2img or img2img tabs
-    if (tabTxt2Img.style.display != "none" || tabImg2Img.style.display != "none") {
-        gradioApp().getElementById("modal_save").style.display = "inline";
-    } else {
-        gradioApp().getElementById("modal_save").style.display = "none";
-    }
-    event.stopPropagation();
-}
-
-function negmod(n, m) {
-    return ((n % m) + m) % m;
 }
 
 function updateOnBackgroundChange() {
-    const modalImage = gradioApp().getElementById("modalImage");
-    if (modalImage && modalImage.offsetParent) {
-        let currentButton = selected_gallery_button();
-        let preview = gradioApp().querySelectorAll(".livePreview > img");
-        if (opts.js_live_preview_in_modal_lightbox && preview.length > 0) {
-            // show preview image if available
-            modalImage.src = preview[preview.length - 1].src;
-        } else if (currentButton?.children?.length > 0 && modalImage.src != currentButton.children[0].src) {
-            modalImage.src = currentButton.children[0].src;
-            if (modalImage.style.display === "none") {
-                const modal = gradioApp().getElementById("lightboxModal");
-                modal.style.setProperty("background-image", `url(${modalImage.src})`);
-            }
+    if (!lightboxGallery?.isConnected) return;
+    if (opts.js_live_preview_in_modal_lightbox) {
+        const live = lightboxGallery.querySelector(".livePreview > img:last-child");
+        if (live) {
+            setLightboxImage(live, true);
+            return;
         }
+    } else if (lightboxIsLive) {
+        return;
     }
+    setLightboxImage(selected_gallery_button(lightboxGallery)?.querySelector("img"), false);
 }
 
 function modalImageSwitch(offset) {
-    let galleryButtons = all_gallery_buttons();
-
-    if (galleryButtons.length > 1) {
-        let result = selected_gallery_index();
-
-        if (result != -1) {
-            let nextButton = galleryButtons[negmod(result + offset, galleryButtons.length)];
-            nextButton.click();
-            const modalImage = gradioApp().getElementById("modalImage");
-            const modal = gradioApp().getElementById("lightboxModal");
-            modalImage.src = nextButton.children[0].src;
-            if (modalImage.style.display === "none") {
-                modal.style.setProperty("background-image", `url(${modalImage.src})`);
-            }
-            setTimeout(function () {
-                modal.focus();
-            }, 10);
-        }
-    }
+    if (!lightboxGallery?.isConnected) return;
+    const buttons = all_gallery_buttons(lightboxGallery).filter(button => button.querySelector("img"));
+    if (buttons.length < 2) return;
+    const current = buttons.indexOf(selected_gallery_button(lightboxGallery));
+    const index = current < 0 ? (offset > 0 ? 0 : buttons.length - 1) : (current + offset + buttons.length) % buttons.length;
+    const nextButton = buttons[index];
+    nextButton.click();
+    setLightboxImage(nextButton.querySelector("img"), false);
 }
 
 function saveImage() {
-    const tabTxt2Img = gradioApp().getElementById("tab_txt2img");
-    const tabImg2Img = gradioApp().getElementById("tab_img2img");
-    const saveTxt2Img = "save_txt2img";
-    const saveImg2Img = "save_img2img";
-    if (tabTxt2Img.style.display != "none") {
-        gradioApp().getElementById(saveTxt2Img).click();
-    } else if (tabImg2Img.style.display != "none") {
-        gradioApp().getElementById(saveImg2Img).click();
-    } else {
-        console.error("missing implementation for saving modal of this type");
-    }
+    lightboxSaveButton()?.click();
 }
 
 function modalSaveImage(event) {
@@ -92,16 +89,27 @@ function modalSaveImage(event) {
 
 function modalNextImage(event) {
     modalImageSwitch(1);
-    event.stopPropagation();
+    event?.stopPropagation?.();
 }
 
 function modalPrevImage(event) {
     modalImageSwitch(-1);
-    event.stopPropagation();
+    event?.stopPropagation?.();
 }
 
 function modalKeyHandler(event) {
+    // Handle the key before Gradio's gallery, even while it is restoring
+    // thumbnail focus after a selection.
+    if (!lightboxGallery || event.altKey || event.ctrlKey || event.metaKey) return;
     switch (event.key) {
+        case "Tab": {
+            const modal = document.getElementById("lightboxModal");
+            const buttons = Array.from(modal.querySelectorAll("button:not([hidden])"));
+            const current = buttons.indexOf(document.activeElement);
+            const next = event.shiftKey ? (current <= 0 ? buttons.length - 1 : current - 1) : (current + 1) % buttons.length;
+            buttons[next].focus();
+            break;
+        }
         case "s":
             saveImage();
             break;
@@ -114,163 +122,137 @@ function modalKeyHandler(event) {
         case "Escape":
             closeModal();
             break;
+        default:
+            return;
     }
+    event.preventDefault();
+    event.stopPropagation();
 }
 
-function setupImageForLightbox(e) {
-    if (e.dataset.modded) {
-        return;
+document.addEventListener("keydown", modalKeyHandler, true);
+
+document.addEventListener("focusin", event => {
+    if (!lightboxGallery) return;
+    const modal = document.getElementById("lightboxModal");
+    if (modal.contains(event.target)) {
+        lightboxFocus = event.target;
+    } else {
+        // Gradio can focus a thumbnail after navigation updates the gallery.
+        (lightboxFocus ?? modal.querySelector(".modalClose")).focus();
     }
+}, true);
 
-    e.dataset.modded = true;
-    e.style.cursor = "pointer";
-    e.style.userSelect = "none";
-
-    e.addEventListener(
-        "mousedown",
-        function (evt) {
-            if (evt.button == 1) {
-                open(evt.target.src);
-                evt.preventDefault();
-                return;
-            }
-        },
-        true,
-    );
-
-    e.addEventListener(
-        "click",
-        function (evt) {
-            if (!opts.js_modal_lightbox || evt.button != 0) return;
-
-            modalZoomSet(gradioApp().getElementById("modalImage"), opts.js_modal_lightbox_initially_zoomed);
-            evt.preventDefault();
-            showModal(evt);
-        },
-        true,
-    );
+function lightboxImageFromEvent(event) {
+    const target = event.composedPath()[0];
+    return target.closest?.('img[data-testid="detailed-image"], .livePreview > img')
+        ?? target.closest?.("button.media-button")?.querySelector('img[data-testid="detailed-image"]');
 }
+
+// Gradio swaps the preview node during updates; a delegated click works for
+// newly mounted results and prevents the native preview from changing index.
+document.addEventListener("click", event => {
+    if (!opts.js_modal_lightbox || event.button !== 0) return;
+    const image = lightboxImageFromEvent(event);
+    const gallery = image?.closest(".gradio-gallery");
+    if (!gallery || !(image.currentSrc || image.src) || !showModal(image, gallery)) return;
+    event.preventDefault();
+    event.stopPropagation();
+}, true);
+
+document.addEventListener("auxclick", event => {
+    if (event.button !== 1) return;
+    const image = lightboxImageFromEvent(event);
+    const src = image?.currentSrc || image?.src;
+    if (!src || !image.closest(".gradio-gallery")) return;
+    event.preventDefault();
+    window.open(src, "_blank", "noopener");
+}, true);
 
 function modalZoomSet(modalImage, enable) {
     if (modalImage) modalImage.classList.toggle("modalImageFullscreen", !!enable);
 }
 
 function modalZoomToggle(event) {
-    let modalImage = gradioApp().getElementById("modalImage");
+    const modalImage = document.getElementById("modalImage");
     modalZoomSet(modalImage, !modalImage.classList.contains("modalImageFullscreen"));
     event.stopPropagation();
 }
 
+function updateLivePreviewToggle() {
+    const toggle = document.getElementById("modal_toggle_live_preview");
+    const follow = !!opts.js_live_preview_in_modal_lightbox;
+    toggle.innerHTML = follow ? "&#x1F5C7;" : "&#x1F5C6;";
+    toggle.setAttribute("aria-pressed", follow);
+}
+
 function modalLivePreviewToggle(event) {
-    const modalToggleLivePreview = gradioApp().getElementById("modal_toggle_live_preview");
     opts.js_live_preview_in_modal_lightbox = !opts.js_live_preview_in_modal_lightbox;
-    modalToggleLivePreview.innerHTML = opts.js_live_preview_in_modal_lightbox ? "&#x1F5C7;" : "&#x1F5C6;";
+    updateLivePreviewToggle();
+    updateOnBackgroundChange();
     event.stopPropagation();
 }
 
 function modalTileImageToggle(event) {
-    const modalImage = gradioApp().getElementById("modalImage");
-    const modal = gradioApp().getElementById("lightboxModal");
+    const modalImage = document.getElementById("modalImage");
+    const modal = document.getElementById("lightboxModal");
     const isTiling = modalImage.style.display === "none";
     if (isTiling) {
         modalImage.style.display = "block";
         modal.style.setProperty("background-image", "none");
     } else {
         modalImage.style.display = "none";
-        modal.style.setProperty("background-image", `url(${modalImage.src})`);
+        setLightboxImage(modalImage);
     }
 
     event.stopPropagation();
 }
 
-onAfterUiUpdate(function () {
-    let fullImg_preview = gradioApp().querySelectorAll(
-        ".gradio-gallery > button > button > img, .gradio-gallery > .livePreview",
-    );
-    if (fullImg_preview != null) {
-        fullImg_preview.forEach(setupImageForLightbox);
-    }
-    updateOnBackgroundChange();
-});
+onAfterUiUpdate(updateOnBackgroundChange);
+
+function createLightboxButton(className, label, symbol, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.innerHTML = symbol;
+    button.addEventListener("click", onClick);
+    return button;
+}
 
 document.addEventListener("DOMContentLoaded", function () {
-    //const modalFragment = document.createDocumentFragment();
     const modal = document.createElement("div");
     modal.onclick = closeModal;
     modal.id = "lightboxModal";
-    modal.tabIndex = 0;
-    modal.addEventListener("keydown", modalKeyHandler, true);
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-label", "Image viewer");
 
     const modalControls = document.createElement("div");
     modalControls.className = "modalControls gradio-container";
     modal.append(modalControls);
 
-    const modalZoom = document.createElement("span");
-    modalZoom.className = "modalZoom cursor";
-    modalZoom.innerHTML = "&#10529;";
-    modalZoom.addEventListener("click", modalZoomToggle, true);
-    modalZoom.title = "Toggle zoomed view";
-    modalControls.appendChild(modalZoom);
+    modalControls.appendChild(createLightboxButton("modalZoom cursor", "Toggle zoomed view", "&#10529;", modalZoomToggle));
+    modalControls.appendChild(createLightboxButton("modalTileImage cursor", "Preview tiling", "&#8862;", modalTileImageToggle));
 
-    const modalTileImage = document.createElement("span");
-    modalTileImage.className = "modalTileImage cursor";
-    modalTileImage.innerHTML = "&#8862;";
-    modalTileImage.addEventListener("click", modalTileImageToggle, true);
-    modalTileImage.title = "Preview tiling";
-    modalControls.appendChild(modalTileImage);
-
-    const modalSave = document.createElement("span");
-    modalSave.className = "modalSave cursor";
+    const modalSave = createLightboxButton("modalSave cursor", "Save Image(s)", "&#x1F5AB;", modalSaveImage);
     modalSave.id = "modal_save";
-    modalSave.innerHTML = "&#x1F5AB;";
-    modalSave.addEventListener("click", modalSaveImage, true);
-    modalSave.title = "Save Image(s)";
     modalControls.appendChild(modalSave);
 
-    const modalToggleLivePreview = document.createElement("span");
-    modalToggleLivePreview.className = "modalToggleLivePreview cursor";
+    const modalToggleLivePreview = createLightboxButton("modalToggleLivePreview cursor", "Toggle live preview", "&#x1F5C6;", modalLivePreviewToggle);
     modalToggleLivePreview.id = "modal_toggle_live_preview";
-    modalToggleLivePreview.innerHTML = "&#x1F5C6;";
-    modalToggleLivePreview.onclick = modalLivePreviewToggle;
-    modalToggleLivePreview.title = "Toggle live preview";
     modalControls.appendChild(modalToggleLivePreview);
 
-    const modalClose = document.createElement("span");
-    modalClose.className = "modalClose cursor";
-    modalClose.innerHTML = "&times;";
-    modalClose.onclick = closeModal;
-    modalClose.title = "Close image viewer";
-    modalControls.appendChild(modalClose);
+    modalControls.appendChild(createLightboxButton("modalClose cursor", "Close image viewer", "&times;", closeModal));
 
     const modalImage = document.createElement("img");
     modalImage.id = "modalImage";
+    modalImage.alt = "Gallery image";
     modalImage.onclick = closeModal;
-    modalImage.tabIndex = 0;
-    modalImage.addEventListener("keydown", modalKeyHandler, true);
     modal.appendChild(modalImage);
 
-    const modalPrev = document.createElement("a");
-    modalPrev.className = "modalPrev";
-    modalPrev.innerHTML = "&#10094;";
-    modalPrev.tabIndex = 0;
-    modalPrev.addEventListener("click", modalPrevImage, true);
-    modalPrev.addEventListener("keydown", modalKeyHandler, true);
-    modal.appendChild(modalPrev);
-
-    const modalNext = document.createElement("a");
-    modalNext.className = "modalNext";
-    modalNext.innerHTML = "&#10095;";
-    modalNext.tabIndex = 0;
-    modalNext.addEventListener("click", modalNextImage, true);
-    modalNext.addEventListener("keydown", modalKeyHandler, true);
-
-    modal.appendChild(modalNext);
-
-    try {
-        gradioApp().appendChild(modal);
-    } catch (e) {
-        gradioApp().body.appendChild(modal);
-    }
+    modal.appendChild(createLightboxButton("modalPrev", "Previous image", "&#10094;", modalPrevImage));
+    modal.appendChild(createLightboxButton("modalNext", "Next image", "&#10095;", modalNextImage));
 
     document.body.appendChild(modal);
 });

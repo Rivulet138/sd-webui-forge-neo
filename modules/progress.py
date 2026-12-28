@@ -34,9 +34,10 @@ def finish_task(id_task):
     if current_task == id_task:
         current_task = None
 
-    finished_tasks.append(id_task)
-    if len(finished_tasks) > 16:
-        finished_tasks.pop(0)
+    if id_task is not None:
+        finished_tasks.append(id_task)
+        if len(finished_tasks) > 16:
+            finished_tasks.pop(0)
 
 
 def create_task_id(task_type):
@@ -45,8 +46,14 @@ def create_task_id(task_type):
     return f"task({task_type}-{res})"
 
 
+def _copy_result_updates(result):
+    # Gradio postprocessing consumes the value in each update dictionary.
+    # Copy those envelopes, not the image/video data they carry.
+    return tuple(value.copy() if isinstance(value, dict) else value for value in result)
+
+
 def record_results(id_task, res):
-    recorded_results.append((id_task, res))
+    recorded_results.append((id_task, _copy_result_updates(res)))
     if len(recorded_results) > recorded_results_limit:
         recorded_results.pop(0)
 
@@ -61,7 +68,7 @@ class PendingTasksResponse(BaseModel):
 
 
 class ProgressRequest(BaseModel):
-    id_task: str = Field(default=None, title="Task ID", description="id of the task to get progress for")
+    id_task: str | None = Field(default=None, title="Task ID", description="id of the task to get progress for")
     id_live_preview: int = Field(default=-1, title="Live preview image ID", description="id of last received last preview image")
     live_preview: bool = Field(default=True, title="Include live preview", description="boolean flag indicating whether to include the live preview image")
 
@@ -89,14 +96,15 @@ def get_pending_tasks():
 
 
 def progressapi(req: ProgressRequest):
-    active = req.id_task == current_task
-    queued = req.id_task in pending_tasks
+    active = req.id_task is not None and req.id_task == current_task
+    pending = pending_tasks.copy()
+    queued = not active and req.id_task in pending
     completed = req.id_task in finished_tasks
 
     if not active:
         textinfo = "Waiting..."
         if queued:
-            sorted_queued = sorted(pending_tasks.keys(), key=lambda x: pending_tasks[x])
+            sorted_queued = sorted(pending, key=pending.__getitem__)
             queue_index = sorted_queued.index(req.id_task)
             textinfo = "In queue: {}/{}".format(queue_index + 1, len(sorted_queued))
         return ProgressResponse(active=active, queued=queued, completed=completed, id_live_preview=-1, textinfo=textinfo)
@@ -113,9 +121,8 @@ def progressapi(req: ProgressRequest):
 
     progress = min(progress, 1)
 
-    elapsed_since_start = time.time() - shared.state.time_start
-    predicted_duration = elapsed_since_start / progress if progress > 0 else None
-    eta = predicted_duration - elapsed_since_start if predicted_duration is not None else None
+    start_time = shared.state.time_start
+    eta = (time.time() - start_time) * (1 / progress - 1) if progress > 0 and start_time is not None else None
 
     live_preview = None
     id_live_preview = req.id_live_preview
@@ -150,11 +157,12 @@ def progressapi(req: ProgressRequest):
 
 
 def restore_progress(id_task):
-    while id_task == current_task or id_task in pending_tasks:
-        time.sleep(0.1)
+    if id_task:
+        while id_task == current_task or id_task in pending_tasks:
+            time.sleep(0.1)
 
-    res = next(iter([x[1] for x in recorded_results if id_task == x[0]]), None)
-    if res is not None:
-        return res
+        for recorded_id, result in reversed(recorded_results):
+            if recorded_id == id_task:
+                return _copy_result_updates(result)
 
-    return gr.skip(), gr.skip(), gr.skip(), f"Couldn't restore progress for {id_task}: results either have been discarded or never were obtained"
+    return gr.skip(), gr.skip(), gr.skip(), gr.skip(), "The generation result is no longer available."

@@ -3,7 +3,6 @@ import os
 from dataclasses import asdict
 
 import gradio as gr
-from gradio.context import Context
 
 from modules.paths_internal import presets_dir
 from modules.script_callbacks import on_ui_settings
@@ -15,74 +14,57 @@ from modules_forge.presets import Preset, PresetArch, load_presets
 
 
 def editor_ui(*args, **kwargs):
-    SAMPLING = ("txt2img", "txt2img Hires. Fix", "img2img")
+    SAMPLING = (("txt2img", "t2i"), ("txt2img Hires. Fix", "hr"), ("img2img", "i2i"))
 
     ALL_SAMPLERS: list[str] = [x.name for x in list_samplers()]
     ALL_SCHEDULERS: list[str] = list_schedulers()
     ARCHITECTURES: list[str] = sorted(PresetArch.choices()) if cmd_opts.sort_preset else PresetArch.choices()
     BUILTIN_ARCHITECTURES: list[str] = sorted(PresetArch.builtin_choices()) if cmd_opts.sort_preset else PresetArch.builtin_choices()
 
-    DEFAULTS: dict[str, Preset] = {}
-    ALL_PRESETS: dict[str, Preset] = {}
-    BUILTINS: set[str] = {}
-    BUILTIN_DEFAULTS: set[str] = {}
+    def registry():
+        defaults, presets = load_presets(set(cmd_opts.disable_preset), log=False)
+        if not presets:
+            raise gr.Error("No presets are available.")
+        names = sorted(presets) if cmd_opts.sort_preset else list(presets)
+        builtins = {p.name for p in defaults.values()}
+        builtin_defaults = {p.name for p in defaults.values() if p.arch in BUILTIN_ARCHITECTURES}
+        return presets, names, builtins, builtin_defaults
+
+    ALL_PRESETS, choices, BUILTINS, BUILTIN_DEFAULTS = registry()
+
+    def sampling_values(preset: Preset, field: str):
+        group = getattr(preset, field)
+        key = "dcfg" if preset.arch == "flux" else "shift"
+        return group.sampler, group.scheduler, group.step, group.cfg, getattr(group, key), group.width, group.height
+
+    def shift_control(preset: Preset):
+        if preset.arch == "flux":
+            return dict(value=preset.distill, label="Show Distilled CFG Slider")
+        return dict(value=preset.shift, label="Display Shift Slider")
+
+    def on_preset(name: str):
+        preset = ALL_PRESETS[name]
+        return [
+            gr.update(value=preset.arch),
+            gr.update(**shift_control(preset)),
+            *(gr.update(value=value) for _, field in SAMPLING for value in sampling_values(preset, field)),
+            gr.update(interactive=name not in BUILTINS),
+        ]
 
     def _refresh():
-        nonlocal DEFAULTS, ALL_PRESETS, BUILTINS, BUILTIN_DEFAULTS
-        DEFAULTS, ALL_PRESETS = load_presets(set(cmd_opts.disable_preset), log=False)
-        BUILTINS = {p.name for p in DEFAULTS.values()}
-        BUILTIN_DEFAULTS = {p.name for p in DEFAULTS.values() if p.arch in PresetArch.builtin_choices()}
-        CHOICES = sorted(ALL_PRESETS) if cmd_opts.sort_preset else list(ALL_PRESETS)
-        return gr.update(value=CHOICES[0], choices=CHOICES)
+        nonlocal ALL_PRESETS, BUILTINS, BUILTIN_DEFAULTS
+        ALL_PRESETS, names, BUILTINS, BUILTIN_DEFAULTS = registry()
+        return [gr.update(value=names[0], choices=names), *on_preset(names[0])]
 
-    def on_preset(preset: str):
-        CURRENT: Preset = ALL_PRESETS[preset]
-
-        if CURRENT.arch in ["flux"]:
-            _label = "Distilled CFG"
-            _val = CURRENT.distill
-            _key = "dcfg"
-        else:
-            _label = "Shift"
-            _val = CURRENT.shift
-            _key = "shift"
-
-        return [
-            # arch, show_shift
-            gr.update(value=CURRENT.arch),
-            gr.update(value=_val, label=f"Show {_label} Slider"),
-            # t2i
-            gr.update(value=CURRENT.t2i.sampler),
-            gr.update(value=CURRENT.t2i.scheduler),
-            gr.update(value=CURRENT.t2i.step),
-            gr.update(value=CURRENT.t2i.cfg),
-            gr.update(value=getattr(CURRENT.t2i, _key)),
-            gr.update(value=CURRENT.t2i.width),
-            gr.update(value=CURRENT.t2i.height),
-            # hr
-            gr.update(value=CURRENT.hr.sampler),
-            gr.update(value=CURRENT.hr.scheduler),
-            gr.update(value=CURRENT.hr.step),
-            gr.update(value=CURRENT.hr.cfg),
-            gr.update(value=getattr(CURRENT.hr, _key)),
-            gr.update(value=CURRENT.hr.width),
-            gr.update(value=CURRENT.hr.height),
-            # i2i
-            gr.update(value=CURRENT.i2i.sampler),
-            gr.update(value=CURRENT.i2i.scheduler),
-            gr.update(value=CURRENT.i2i.step),
-            gr.update(value=CURRENT.i2i.cfg),
-            gr.update(value=getattr(CURRENT.i2i, _key)),
-            gr.update(value=CURRENT.i2i.width),
-            gr.update(value=CURRENT.i2i.height),
-        ]
+    # Seed choices and editor fields together, without a page-load event.
+    initial = ALL_PRESETS[choices[0]]
 
     with gr.Group(elem_id="_internal_preset_editor"):
         with gr.Row(elem_id="_internal_preset_editor_main_row"):
-            choice = gr.Dropdown(label="Preset", scale=3)
+            choice = gr.Dropdown(label="Preset", scale=3, choices=choices, value=initial.name)
             refresh_button = ToolButton(value=refresh_symbol, elem_id="preset_editor_refresh", scale=1)
-            arch = gr.Dropdown(label="Architecture", choices=ARCHITECTURES, interactive=False, scale=3)
-            show_shift = gr.Checkbox(label="Display Shift Slider", scale=2)
+            arch = gr.Dropdown(label="Architecture", choices=ARCHITECTURES, value=initial.arch, interactive=False, scale=3)
+            show_shift = gr.Checkbox(scale=2, **shift_control(initial))
 
         with gr.Accordion(label="Actions", open=False):
             gr.Markdown('Rename: change the name of the currently selected Preset to "Preset Name" ; New: add a new Preset with "Preset Name" name and "Architecture" values')
@@ -94,20 +76,21 @@ def editor_ui(*args, **kwargs):
 
         params = []
 
-        for group in SAMPLING:
+        for group, field in SAMPLING:
             gr.Markdown(f"## {group}")
             _params = []
+            sampler, scheduler, steps, cfg, shift, width, height = sampling_values(initial, field)
 
             with gr.Row():
-                _params.append(gr.Dropdown(label="Sampler", choices=ALL_SAMPLERS, allow_custom_value=True))
-                _params.append(gr.Dropdown(label="Scheduler", choices=ALL_SCHEDULERS, allow_custom_value=True))
+                _params.append(gr.Dropdown(label="Sampler", choices=ALL_SAMPLERS, value=sampler, allow_custom_value=True))
+                _params.append(gr.Dropdown(label="Scheduler", choices=ALL_SCHEDULERS, value=scheduler, allow_custom_value=True))
             with gr.Row():
-                _params.append(gr.Slider(label="Steps", value=0, minimum=0, maximum=150, step=1))
-                _params.append(gr.Slider(label="CFG", value=0, minimum=0, maximum=24, step=0.5))
-                _params.append(gr.Slider(label="Shift", value=0, minimum=0, maximum=24, step=0.5))
+                _params.append(gr.Slider(label="Steps", value=steps, minimum=0, maximum=150, step=1))
+                _params.append(gr.Slider(label="CFG", value=cfg, minimum=0, maximum=24, step=0.5))
+                _params.append(gr.Slider(label="Shift", value=shift, minimum=0, maximum=24, step=0.5))
             with gr.Row():
-                _params.append(gr.Slider(label="Width", value=0, minimum=0, maximum=4096, step=_STEP))
-                _params.append(gr.Slider(label="Height", value=0, minimum=0, maximum=4096, step=_STEP))
+                _params.append(gr.Slider(label="Width", value=width, minimum=0, maximum=4096, step=_STEP))
+                _params.append(gr.Slider(label="Height", value=height, minimum=0, maximum=4096, step=_STEP))
 
             params.append(_params)
 
@@ -115,10 +98,11 @@ def editor_ui(*args, **kwargs):
 
         with gr.Row(elem_id="_internal_preset_editor_main_buttons"):
             save_button = gr.Button("Save Preset", variant="primary")
-            del_button = gr.Button("Delete Preset", variant="stop")
+            del_button = gr.Button("Delete Preset", variant="stop", interactive=initial.name not in BUILTINS)
 
-    refresh_button.click(fn=_refresh, outputs=choice)
-    Context.root_block.load(fn=_refresh, outputs=choice)
+    editor_outputs = [arch, show_shift, *(item for param in params for item in param), del_button]
+    refresh_outputs = [choice, *editor_outputs]
+    refresh_button.click(fn=_refresh, outputs=refresh_outputs)
 
     def _save(selected: str, arch: str, show_shift: bool, *values):
         name: str = selected.strip()
@@ -131,8 +115,8 @@ def editor_ui(*args, **kwargs):
         values = [t(v) for t, v in zip(types, values)]
 
         groups = []
-        for i in range(len(SAMPLING)):
-            group = asdict(getattr(current, ("t2i", "hr", "i2i")[i]))
+        for i, (_, field) in enumerate(SAMPLING):
+            group = asdict(getattr(current, field))
             group.update(zip(fields, values[i * 7 : i * 7 + 7]))
             groups.append(group)
 
@@ -285,32 +269,27 @@ def editor_ui(*args, **kwargs):
     new_button.click(
         fn=_new,
         inputs=[name, new_arch],
-    ).success(fn=_refresh, outputs=choice)
+    ).success(fn=_refresh, outputs=refresh_outputs)
 
     ren_button.click(
         fn=_ren,
         inputs=[choice, name],
-    ).success(fn=_refresh, outputs=choice)
+    ).success(fn=_refresh, outputs=refresh_outputs)
 
     del_button.click(
         fn=_del,
         inputs=[choice],
-    ).success(fn=_refresh, outputs=choice)
+    ).success(fn=_refresh, outputs=refresh_outputs)
 
     save_button.click(
         fn=_save,
         inputs=[choice, arch, show_shift, *(item for param in params for item in param)],
     )
 
-    choice.change(
+    choice.input(
         fn=on_preset,
         inputs=[choice],
-        outputs=[arch, show_shift, *(item for param in params for item in param)],
-        show_progress=False,
-    ).then(
-        fn=lambda p: gr.update(interactive=p not in BUILTINS),
-        inputs=[choice],
-        outputs=[del_button],
+        outputs=editor_outputs,
         show_progress=False,
     )
 

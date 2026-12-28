@@ -1,4 +1,3 @@
-import os
 import re
 from functools import lru_cache
 
@@ -6,7 +5,6 @@ from PIL import Image
 
 from backend.memory_management import free_memory, module_size, soft_empty_cache
 from modules import devices, errors, modelloader
-from modules.paths_internal import models_path
 from modules.shared import opts
 from modules.upscaler import Upscaler, UpscalerData
 from modules.upscaler_utils import upscale_with_model
@@ -30,20 +28,6 @@ class UpscalerESRGAN(Upscaler):
         self.scalers = []
 
         model_paths = self.find_models(ext_filter=[".pt", ".pth", ".safetensors"])
-
-        # ``--forge-ref-a1111-home`` can point the primary ESRGAN directory at
-        # another WebUI installation. Keep that reference path, while also
-        # discovering models placed in this Forge checkout's models directory.
-        local_model_path = os.path.join(models_path, "ESRGAN")
-        if os.path.abspath(local_model_path) != os.path.abspath(dirname):
-            model_paths.extend(
-                path
-                for path in modelloader.load_models(
-                    model_path=local_model_path,
-                    ext_filter=[".pt", ".pth", ".safetensors"],
-                )
-                if path not in model_paths
-            )
         if len(model_paths) == 0:
             scaler_data = UpscalerData(self.model_name, self.model_url, self, 4)
             self.scalers.append(scaler_data)

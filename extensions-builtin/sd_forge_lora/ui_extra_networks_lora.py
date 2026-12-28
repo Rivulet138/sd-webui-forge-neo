@@ -44,7 +44,9 @@ class ExtraNetworksPageLora(ui_extra_networks.ExtraNetworksPage):
         self.read_user_metadata(item)
         activation_text = item["user_metadata"].get("activation text")
         preferred_weight = item["user_metadata"].get("preferred weight", 0.0)
-        item["prompt"] = quote_js(f"<lora:{alias}:") + " + " + (str(preferred_weight) if preferred_weight else "opts.extra_networks_default_multiplier") + " + " + quote_js(">")
+        default_weight = quote_js(str(shared.opts.extra_networks_default_multiplier))
+        weight = quote_js(str(preferred_weight)) if preferred_weight else f"(opts.extra_networks_default_multiplier ?? {default_weight})"
+        item["prompt"] = f'{quote_js(f"<lora:{alias}:")} + {weight} + ">"'
 
         if activation_text:
             item["prompt"] += " + " + quote_js(" " + activation_text)

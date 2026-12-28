@@ -241,7 +241,6 @@ class ForgeCanvas {
         resizeObserver.observe(container);
 
         removeButton.addEventListener("click", () => {
-            self.resetImage();
             self.removeImage();
         });
 
@@ -457,11 +456,17 @@ class ForgeCanvas {
         });
 
         document.addEventListener("paste", (e) => {
-            if (self.pointerInsideContainer) self.handlePaste(e);
+            const target = e.composedPath()[0];
+            if (self.pointerInsideContainer && !e.defaultPrevented && !self.no_upload && container.getClientRects().length
+                && !target.closest?.('[data-testid="image"]')) {
+                self.handlePaste(e);
+            }
         });
 
         document.addEventListener("keydown", (e) => {
-            if (!self.pointerInsideContainer) return;
+            if (!self.pointerInsideContainer || !container.getClientRects().length || e.defaultPrevented || e.isComposing) return;
+            const target = e.composedPath()[0];
+            if (target.isContentEditable || target.closest?.("input, textarea, select")) return;
             if (e.shiftKey) {
                 e.preventDefault();
                 if (this._original_alpha === null) this._original_alpha = scribbleAlpha.value;
@@ -606,25 +611,20 @@ class ForgeCanvas {
         if (file && !this.no_upload) {
             const reader = new FileReader();
             reader.onload = (e) => {
-                this.loadImage(e.target.result);
+                this.loadImage(e.target.result, true);
             };
             reader.readAsDataURL(file);
         }
     }
 
     handlePaste(e) {
-        const items = e.clipboardData.items;
-        for (let i = 0; i < items.length; i++) {
-            const item = items[i];
-            if (item.type.indexOf("image") !== -1) {
-                const file = item.getAsFile();
-                this.handleFileUpload(file);
-                break;
-            }
-        }
+        const files = e.clipboardData?.files;
+        if (files?.length !== 1 || !files[0].type.startsWith("image/")) return;
+        this.handleFileUpload(files[0]);
+        e.preventDefault();
     }
 
-    loadImage(base64) {
+    loadImage(base64, replaceMask = false) {
         if (typeof this.gradio_config !== "undefined") {
             if (!/^[456]\./.test(this.gradio_config.version)) return;
         } else {
@@ -632,7 +632,10 @@ class ForgeCanvas {
         }
 
         const image = new Image();
+        this.loadingImage = base64 ? image : null;
         image.onload = () => {
+            if (this.loadingImage !== image) return;
+            this.loadingImage = null;
             this.img = base64;
             this.orgWidth = image.width;
             this.orgHeight = image.height;
@@ -640,12 +643,17 @@ class ForgeCanvas {
             if (canvas.width !== image.width || canvas.height !== image.height) {
                 canvas.width = image.width;
                 canvas.height = image.height;
+                this.history = [];
+                this.historyIndex = -1;
+            } else if (replaceMask) {
+                canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+                this.history = [];
+                this.historyIndex = -1;
             }
             this.adjustInitialPositionAndScale();
             this.drawImage();
             this.updateBackgroundImageData();
             this.saveState();
-            this.updateUndoRedoButtons();
             document.getElementById(`imageInput_${this.uuid}`).value = null;
             document.getElementById(`uploadHint_${this.uuid}`).style.display = "none";
         };
@@ -654,13 +662,17 @@ class ForgeCanvas {
             image.src = base64;
         } else {
             this.img = null;
+            this.orgWidth = 0;
+            this.orgHeight = 0;
             const canvas = document.getElementById(`drawingCanvas_${this.uuid}`);
             canvas.width = 1;
             canvas.height = 1;
-            this.adjustInitialPositionAndScale();
             this.drawImage();
+            this.updateBackgroundImageData();
+            this.history = [];
+            this.historyIndex = -1;
             this.saveState();
-            this.updateUndoRedoButtons();
+            if (!this.no_upload) document.getElementById(`uploadHint_${this.uuid}`).style.display = "inline-block";
         }
     }
 
@@ -734,18 +746,6 @@ class ForgeCanvas {
     }
 
     removeImage() {
-        this.img = null;
-        const image = document.getElementById(`image_${this.uuid}`);
-        const canvas = document.getElementById(`drawingCanvas_${this.uuid}`);
-        const ctx = canvas.getContext("2d");
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        image.src = "";
-        image.style.width = "0";
-        image.style.height = "0";
-        this.saveState();
-        if (!this.no_upload) {
-            document.getElementById(`uploadHint_${this.uuid}`).style.display = "inline-block";
-        }
         this.loadImage(null);
     }
 

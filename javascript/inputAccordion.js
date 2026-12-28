@@ -1,71 +1,65 @@
 function inputAccordionChecked(id, checked) {
-    let accordion = gradioApp().getElementById(id);
-    accordion.visibleCheckbox.checked = checked;
-    accordion.onVisibleCheckboxChange();
+    const accordion = gradioApp().getElementById(id);
+    if (!accordion) return;
+    setupAccordion(accordion);
+    if (accordion.visibleCheckbox?.checked !== checked) {
+        accordion.setEnabled?.(checked);
+    }
 }
 
 function setupAccordion(accordion) {
-    let labelWrap = accordion.querySelector(".label-wrap");
-    let gradioCheckbox = gradioApp().querySelector("#" + accordion.id + "-checkbox input");
-    let extra = gradioApp().querySelector("#" + accordion.id + "-extra");
-    let span = labelWrap.querySelector("span");
-    let linked = true;
+    if (accordion.visibleCheckbox) return;
+    const header = accordion.querySelector(":scope > button.label-wrap");
+    const bridge = gradioApp().querySelector("#" + CSS.escape(accordion.id) + "-checkbox input");
+    if (!header || !bridge) return;
 
-    let isOpen = function () {
-        return labelWrap.classList.contains("open");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.id = accordion.id + "-visible-checkbox";
+    checkbox.className = "input-accordion-checkbox";
+    checkbox.disabled = bridge.disabled;
+    checkbox.checked = bridge.checked;
+    checkbox.setAttribute("aria-label", header.textContent.replace(/▼\s*$/, "").trim());
+    // Keep the checkbox outside the Gradio button so the keyboard and pointer
+    // can operate each control independently, even while the body is unmounted.
+    header.before(checkbox);
+    accordion.visibleCheckbox = checkbox;
+
+    const isOpen = () => header.classList.contains("open");
+    const updateLayout = () => accordion.classList.toggle("input-accordion-open", isOpen());
+    new MutationObserver(updateLayout).observe(header, {attributes: true, attributeFilter: ["class"]});
+    updateLayout();
+
+    accordion.setEnabled = checked => {
+        checkbox.checked = checked;
+        if (checked && !isOpen()) header.click();
     };
 
-    let observerAccordionOpen = new MutationObserver(function (mutations) {
-        mutations.forEach(function (mutationRecord) {
-            accordion.classList.toggle("input-accordion-open", isOpen());
-
-            if (linked) {
-                accordion.visibleCheckbox.checked = isOpen();
-                accordion.onVisibleCheckboxChange();
-            }
-        });
+    checkbox.addEventListener("change", () => {
+        accordion.setEnabled(checkbox.checked);
+        if (bridge.checked !== checkbox.checked) bridge.click();
     });
-    observerAccordionOpen.observe(labelWrap, {
-        attributes: true,
-        attributeFilter: ["class"],
-    });
-
-    if (extra) {
-        labelWrap.insertBefore(extra, labelWrap.lastElementChild);
-    }
-
-    accordion.onChecked = function (checked) {
-        if (isOpen() != checked) {
-            labelWrap.click();
-        }
-    };
-
-    let visibleCheckbox = document.createElement("INPUT");
-    visibleCheckbox.type = "checkbox";
-    visibleCheckbox.checked = isOpen();
-    visibleCheckbox.id = accordion.id + "-visible-checkbox";
-    visibleCheckbox.className = gradioCheckbox.className + " input-accordion-checkbox";
-    span.insertBefore(visibleCheckbox, span.firstChild);
-
-    accordion.visibleCheckbox = visibleCheckbox;
-    accordion.onVisibleCheckboxChange = function () {
-        if (linked && isOpen() != visibleCheckbox.checked) {
-            labelWrap.click();
-        }
-
-        gradioCheckbox.checked = visibleCheckbox.checked;
-        updateInput(gradioCheckbox);
-    };
-
-    visibleCheckbox.addEventListener("click", function (event) {
-        linked = false;
-        event.stopPropagation();
-    });
-    visibleCheckbox.addEventListener("input", accordion.onVisibleCheckboxChange);
 }
 
-onUiLoaded(function () {
-    for (let accordion of gradioApp().querySelectorAll(".input-accordion")) {
-        setupAccordion(accordion);
+onUiLoaded(() => gradioApp().querySelectorAll(".input-accordion").forEach(setupAccordion));
+
+onUiUpdate(records => {
+    const candidates = new Set();
+    const selector = '.input-accordion, .gradio-checkbox[id$="-checkbox"]';
+    const remember = element => {
+        const accordion = element?.matches(".input-accordion")
+            ? element
+            : element && gradioApp().getElementById(element.id.slice(0, -"-checkbox".length));
+        if (accordion) candidates.add(accordion);
+    };
+    for (const {target, addedNodes} of records) {
+        if (!addedNodes.length) continue;
+        remember(target.closest?.(selector));
+        for (const node of addedNodes) {
+            if (node.nodeType !== 1) continue;
+            if (node.matches(selector)) remember(node);
+            node.querySelectorAll(selector).forEach(remember);
+        }
     }
+    candidates.forEach(setupAccordion);
 });

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Stable Diffusion WebUI Forge - Neo (branch `neo`). An A1111 WebUI fork with a Comfy-derived inference backend and support for newer models. Python 3.13, Gradio 6.34.
+Stable Diffusion WebUI Forge - Neo (branch `neo`). An A1111 WebUI fork with a Comfy-derived inference backend and support for newer models. Python 3.13, Gradio 6.34.0.
 
 ## Run
 

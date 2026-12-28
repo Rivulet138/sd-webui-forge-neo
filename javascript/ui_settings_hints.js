@@ -1,51 +1,41 @@
 // various hints and extra info for the settings tab
 
-let settingsHintsSetup = false;
+const settingsHintLabels = new WeakSet();
 
-onOptionsChanged(function () {
-    if (settingsHintsSetup) return;
-    settingsHintsSetup = true;
+function addSettingsHints() {
+    const { _comments_before: before, _comments_after: after } = opts;
+    if (!before || !after) return;
 
-    gradioApp()
-        .querySelectorAll("#settings [id^=setting_]")
-        .forEach(function (div) {
-            let name = div.id.substr(8);
-            let commentBefore = opts._comments_before[name];
-            let commentAfter = opts._comments_after[name];
+    for (const component of gradioApp().querySelectorAll("#settings [id^=setting_]")) {
+        const name = component.id.slice(8);
+        if (!before[name] && !after[name]) continue;
 
-            if (!commentBefore && !commentAfter) return;
+        const label = component.querySelector('[data-testid="block-info"], label > .label-text');
+        if (!label || settingsHintLabels.has(label)) continue;
 
-            let span = null;
-            if (div.classList.contains("gradio-checkbox")) {
-                span = div.querySelector("label span");
-            } else if (div.classList.contains("gradio-checkboxgroup")) {
-                span = div.querySelector("span").firstChild;
-            } else if (div.classList.contains("gradio-radio")) {
-                span = div.querySelector("span").firstChild;
-            } else {
-                let elem = div.querySelector("label span");
-                if (elem) span = elem.firstChild;
-            }
+        // Gradio can place a comment or an info control before the label text.
+        const labelText = Array.from(label.childNodes).find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+        if (!labelText) continue;
+        settingsHintLabels.add(label);
 
-            if (!span) return;
+        if (before[name]) {
+            const comment = document.createElement("div");
+            comment.className = "settings-comment";
+            comment.innerHTML = before[name];
+            labelText.before(comment, "\xa0");
+        }
+        if (after[name]) {
+            const comment = document.createElement("div");
+            comment.className = "settings-comment";
+            comment.innerHTML = after[name];
+            labelText.after("\xa0", comment);
+        }
+    }
+}
 
-            if (commentBefore) {
-                let comment = document.createElement("DIV");
-                comment.className = "settings-comment";
-                comment.innerHTML = commentBefore;
-                span.parentElement.insertBefore(document.createTextNode("\xa0"), span);
-                span.parentElement.insertBefore(comment, span);
-                span.parentElement.insertBefore(document.createTextNode("\xa0"), span);
-            }
-            if (commentAfter) {
-                comment = document.createElement("DIV");
-                comment.className = "settings-comment";
-                comment.innerHTML = commentAfter;
-                span.parentElement.insertBefore(comment, span.nextSibling);
-                span.parentElement.insertBefore(document.createTextNode("\xa0"), span.nextSibling);
-            }
-        });
-});
+onOptionsChanged(addSettingsHints);
+// Settings sections may mount only after they are first opened.
+onAfterUiUpdate(addSettingsHints);
 
 function settingsHintsShowQuicksettings() {
     requestGet("./internal/quicksettings-hint", {}, function (data) {

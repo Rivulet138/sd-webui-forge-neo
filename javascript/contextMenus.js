@@ -122,16 +122,12 @@ let regen_img2img = null;
     let generateOnRepeat_txt2img = function () {
         if (regen_txt2img == null && regen_img2img == null) {
             let generate = gradioApp().querySelector("#txt2img_generate");
-            let interrupt = gradioApp().querySelector("#txt2img_interrupt");
-            if (!interrupt.offsetParent) {
+            if (canSubmitGeneration("txt2img")) {
                 generate.click();
             }
 
             regen_txt2img = setInterval(function () {
-                if (interrupt.style.display == "none") {
-                    generate.click();
-                    interrupt.style.display = "block";
-                }
+                if (canSubmitGeneration("txt2img")) generate.click();
             }, 500);
         }
     };
@@ -148,16 +144,12 @@ let regen_img2img = null;
     let generateOnRepeat_img2img = function () {
         if (regen_txt2img == null && regen_img2img == null) {
             let generate = gradioApp().querySelector("#img2img_generate");
-            let interrupt = gradioApp().querySelector("#img2img_interrupt");
-            if (!interrupt.offsetParent) {
+            if (canSubmitGeneration("img2img")) {
                 generate.click();
             }
 
             regen_img2img = setInterval(function () {
-                if (interrupt.style.display == "none") {
-                    generate.click();
-                    interrupt.style.display = "block";
-                }
+                if (canSubmitGeneration("img2img")) generate.click();
             }, 500);
         }
     };

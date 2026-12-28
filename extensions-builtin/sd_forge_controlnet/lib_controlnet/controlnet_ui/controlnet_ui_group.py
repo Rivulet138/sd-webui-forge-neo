@@ -17,15 +17,6 @@ from modules_forge.forge_canvas.canvas import ForgeCanvas
 from modules_forge.utils import HWC3
 
 
-class ControlNetSlider(gr.Slider):
-    """Slider that preserves ControlNet's -1 automatic-value sentinel."""
-
-    def preprocess(self, payload):
-        if payload == -1:
-            return -1
-        return super().preprocess(payload)
-
-
 @dataclass
 class A1111Context:
     """Contains all components from A1111."""
@@ -212,7 +203,6 @@ class ControlNetUiGroup:
         self.image_upload_panel = None
         self.save_detected_map = None
         self.hr_option = None
-        self.use_firstpass_as_hr_input = None
 
         # Internal states for UI state pasting.
         self.prevent_next_n_module_update = 0
@@ -426,7 +416,7 @@ class ControlNetUiGroup:
 
         # advanced options
         with gr.Column(visible=False) as self.advanced:
-            self.processor_res = ControlNetSlider(
+            self.processor_res = gr.Slider(
                 label="Preprocessor resolution",
                 value=self.default_unit.processor_res,
                 minimum=-1,
@@ -435,7 +425,7 @@ class ControlNetUiGroup:
                 interactive=True,
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_preprocessor_resolution_slider",
             )
-            self.threshold_a = ControlNetSlider(
+            self.threshold_a = gr.Slider(
                 label="Threshold A",
                 value=self.default_unit.threshold_a,
                 minimum=-1,
@@ -444,7 +434,7 @@ class ControlNetUiGroup:
                 interactive=True,
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_threshold_A_slider",
             )
-            self.threshold_b = ControlNetSlider(
+            self.threshold_b = gr.Slider(
                 label="Threshold B",
                 value=self.default_unit.threshold_b,
                 minimum=-1,
@@ -479,13 +469,6 @@ class ControlNetUiGroup:
             elem_classes="controlnet_hr_option_radio",
             visible=False,
         )
-        self.use_firstpass_as_hr_input = gr.Checkbox(
-            label="高分阶段使用首轮图作控制图",
-            value=self.default_unit.use_firstpass_as_hr_input,
-            elem_id=f"{elem_id_tabname}_{tabname}_controlnet_firstpass_hr_input_checkbox",
-            elem_classes=["controlnet_firstpass_hr_input_checkbox"],
-            visible=False,
-        )
 
         unit_args = (
             self.use_preview_as_input,
@@ -493,7 +476,6 @@ class ControlNetUiGroup:
             self.mask_image.background,
             self.mask_image.foreground,
             self.hr_option,
-            self.use_firstpass_as_hr_input,
             self.enabled,
             self.module,
             self.model,
@@ -825,9 +807,9 @@ class ControlNetUiGroup:
 
     def register_shift_hr_options(self):
         ControlNetUiGroup.a1111_context.txt2img_enable_hr.change(
-            fn=lambda checked: (gr.update(visible=checked), gr.update(visible=checked)),
+            fn=lambda checked: gr.update(visible=checked),
             inputs=[ControlNetUiGroup.a1111_context.txt2img_enable_hr],
-            outputs=[self.hr_option, self.use_firstpass_as_hr_input],
+            outputs=[self.hr_option],
             show_progress=False,
         )
 

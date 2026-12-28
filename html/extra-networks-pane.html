@@ -1,8 +1,9 @@
 <div id='{tabname}_{extra_networks_tabname}_pane' class='extra-network-pane {tree_view_div_default_display_class}'>
-    <div class="extra-network-control" id="{tabname}_{extra_networks_tabname}_controls" style="display:none">
+    <div class="extra-network-control" id="{tabname}_{extra_networks_tabname}_controls">
         <div class="extra-network-control--search">
             <input id="{tabname}_{extra_networks_tabname}_extra_search" class="extra-network-control--search-text"
-                type="search" placeholder="Search">
+                type="search" placeholder="Search" aria-label="Search models"
+                oninput="extraNetworksSearchInput('{tabname}_{extra_networks_tabname}')">
         </div>
 
         <small>Sort: </small>

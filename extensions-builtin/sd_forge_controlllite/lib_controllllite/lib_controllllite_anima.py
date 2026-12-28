@@ -174,25 +174,9 @@ class LLLiteModuleDiT(nn.Module):
             self.org_module[0].forward = self.forward
 
     def restore(self):
-        self.cond_emb = None
-        if self.org_forward is None:
-            return
-
-        owner = self.org_module[0]
-        attribute = "forward"
-        forward = owner.forward
-        while callable(forward):
-            patch = getattr(forward, "__self__", None)
-            if patch is self:
-                setattr(owner, attribute, self.org_forward)
-                self.org_forward = None
-                return
-            if not isinstance(patch, LLLiteModuleDiT):
-                # Another extension may still hold this callable. Keep a valid
-                # passthrough instead of replacing that extension's wrapper.
-                return
-            owner, attribute = patch, "org_forward"
-            forward = patch.org_forward
+        if self.org_forward is not None:
+            self.org_module[0].forward = self.org_forward
+            self.org_forward = None
 
     @torch.compiler.disable
     @torch.inference_mode()

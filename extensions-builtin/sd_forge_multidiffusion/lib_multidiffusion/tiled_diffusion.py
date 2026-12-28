@@ -236,11 +236,13 @@ class AbstractDiffusion:
             param_id += 1
             PH, PW = self.h * 8, self.w * 8
 
-            val = self.control_params.setdefault(tuple_key, [])
-            while len(val) <= param_id:
-                val.append([])
-            if len(val[param_id]) <= batch_id:
-                val[param_id].extend([None] * (batch_id + 1 - len(val[param_id])))
+            if self.control_params.get(tuple_key, None) is None:
+                self.control_params[tuple_key] = [[None]]
+                val = self.control_params[tuple_key]
+                if param_id + 1 >= len(val):
+                    val.extend([[None] for _ in range(param_id + 1)])
+                if len(self.batched_bboxes) >= len(val[param_id]):
+                    val[param_id].extend([[None] for _ in range(len(self.batched_bboxes))])
             if self.refresh or control.cond_hint is None or not isinstance(self.control_params[tuple_key][param_id][batch_id], Tensor):
                 dtype = getattr(control, "manual_cast_dtype", None)
                 if dtype is None:

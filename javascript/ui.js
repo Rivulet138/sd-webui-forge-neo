@@ -1,6 +1,6 @@
 // various functions for interaction with ui.py not large enough to warrant putting them in separate files
 
-function set_theme(theme) {
+function set_theme(theme, reload = true) {
     const normalizedTheme = theme === "dark" ? "dark" : "light";
     const root = document.documentElement;
     const url = new URL(window.location.href);
@@ -10,33 +10,34 @@ function set_theme(theme) {
 
     if (url.searchParams.get("__theme") !== normalizedTheme) {
         url.searchParams.set("__theme", normalizedTheme);
-        window.location.replace(url.toString());
+        if (reload) {
+            window.location.replace(url.toString());
+        } else {
+            // The Gradio entry module has not mounted yet. It can read the new
+            // theme from this URL without downloading the whole page again.
+            window.history.replaceState(window.history.state, "", url);
+        }
     }
 }
 
-function all_gallery_buttons() {
-    const allGalleryButtons = gradioApp().querySelectorAll(
-        '[style="display: block;"].tabitem div[id$=_gallery].gradio-gallery .thumbnails > .thumbnail-item.thumbnail-small',
-    );
-    const visibleGalleryButtons = [];
-    allGalleryButtons.forEach(function (elem) {
-        if (elem.parentElement.offsetParent) {
-            visibleGalleryButtons.push(elem);
-        }
-    });
-    return visibleGalleryButtons;
+function all_gallery_buttons(gallery = get_uiCurrentTabContent()?.querySelector(".gradio-gallery[id$='_gallery']")) {
+    if (!gallery) return [];
+    // Preview and grid both render thumbnails; use only one copy of each item.
+    const preview = gallery.querySelectorAll("button.thumbnail-item.thumbnail-small");
+    return Array.from(preview.length ? preview : gallery.querySelectorAll("button.thumbnail-item.thumbnail-lg"));
 }
 
-function selected_gallery_button() {
-    return all_gallery_buttons().find((elem) => elem.classList.contains("selected")) ?? null;
+function selected_gallery_button(gallery) {
+    return all_gallery_buttons(gallery).find((elem) => elem.classList.contains("selected")) ?? null;
 }
 
-function selected_gallery_index() {
-    return all_gallery_buttons().findIndex((elem) => elem.classList.contains("selected"));
+function selected_gallery_index(gallery) {
+    return all_gallery_buttons(gallery).findIndex((elem) => elem.classList.contains("selected"));
 }
 
 function gallery_container_buttons(gallery_container) {
-    return gradioApp().querySelectorAll(`#${gallery_container} .thumbnail-item.thumbnail-small`);
+    const container = gradioApp().getElementById(gallery_container);
+    return all_gallery_buttons(container?.matches(".gradio-gallery") ? container : container?.querySelector(".gradio-gallery") ?? null);
 }
 
 function selected_gallery_index_id(gallery_container) {
@@ -45,12 +46,12 @@ function selected_gallery_index_id(gallery_container) {
     );
 }
 
-function extract_image_from_gallery(gallery) {
-    if (gallery.length === 0) {
+function extract_image_from_gallery(gallery, galleryId = null) {
+    if (!gallery?.length) {
         return [null];
     }
 
-    let index = selected_gallery_index();
+    let index = galleryId ? selected_gallery_index_id(galleryId) : selected_gallery_index();
 
     if (index < 0 || index >= gallery.length) {
         // Use the first image in the gallery as the default
@@ -63,14 +64,40 @@ function extract_image_from_gallery(gallery) {
 window.args_to_array = Array.from; // Compatibility with e.g. extensions that may expect this to be around
 
 function switch_to_txt2img() {
-    gradioApp().getElementById("tab_txt2img-button").click();
+    gradioApp().getElementById("tab_txt2img-button")?.click();
 
     return Array.from(arguments);
 }
 
+const img2imgModePanels = [
+    "img2img_img2img_tab", "img2img_img2img_sketch_tab", "img2img_inpaint_tab",
+    "img2img_inpaint_sketch_tab", "img2img_inpaint_upload_tab", "img2img_batch_tab",
+];
+
+function switch_to_nested_tab(tabId, modeId, panel) {
+    const app = gradioApp();
+    const main = app.getElementById(tabId);
+    if (!main || !panel) return;
+    if (get_uiCurrentTab() !== main) main.click();
+
+    const selector = `[role="tablist"] button[role="tab"][aria-controls="${panel}"]`;
+    const selectMode = () => {
+        const button = app.getElementById(modeId)?.querySelector(selector);
+        button?.click();
+        return Boolean(button);
+    };
+    if (selectMode()) return;
+
+    // Gradio mounts the nested tablist when the parent is first opened.
+    const observer = new MutationObserver(() => {
+        if (get_uiCurrentTab() === main && selectMode()) observer.disconnect();
+    });
+    observer.observe(app, {childList: true, subtree: true});
+    setTimeout(() => observer.disconnect(), 2000);
+}
+
 function switch_to_img2img_tab(no) {
-    gradioApp().getElementById("tab_img2img-button").click();
-    gradioApp().getElementById("mode_img2img").querySelector('[role="tablist"]').querySelectorAll('button[role="tab"]')[no].click();
+    switch_to_nested_tab("tab_img2img-button", "mode_img2img", img2imgModePanels[no]);
 }
 
 function switch_to_img2img() {
@@ -94,19 +121,19 @@ function switch_to_inpaint_sketch() {
 }
 
 function switch_to_extras() {
-    gradioApp().getElementById("tab_extras-button").click();
+    switch_to_nested_tab("tab_extras-button", "mode_extras", "extras_single_tab");
 
     return Array.from(arguments);
 }
 
 function get_tab_index(tabId) {
-    const buttons = gradioApp().getElementById(tabId).querySelector('[role="tablist"]').querySelectorAll('button[role="tab"]');
-    for (let i = 0; i < buttons.length; i++) {
-        if (buttons[i].getAttribute("aria-selected") === "true") {
-            return i;
-        }
+    const tabs = gradioApp().getElementById(tabId)?.querySelector('[role="tablist"]');
+    const selected = tabs?.querySelector('button[role="tab"][aria-selected="true"]');
+    if (!selected) return 0;
+    if (tabId === "mode_img2img") {
+        return Math.max(0, img2imgModePanels.indexOf(selected.getAttribute("aria-controls")));
     }
-    return 0;
+    return Math.max(0, Array.from(tabs.querySelectorAll('button[role="tab"]')).indexOf(selected));
 }
 
 function create_tab_index_args(tabId, args) {
@@ -122,30 +149,24 @@ function get_img2img_tab_index() {
     return res;
 }
 
-function create_submit_args(args) {
-    // Currently, txt2img and img2img also send the output args (gallery / player / generation_info / infotext / html_log) whenever you generate a new image.
+function create_submit_args(args, id) {
+    // Gradio 6 passes only the declared inputs, including arrays from scripts.
     const res = Array.from(args);
-
-    if (Array.isArray(res[res.length - 5])) return res.slice(0, res.length - 5);
-    else if (Array.isArray(res[res.length - 4])) return res.slice(0, res.length - 4);
-    else if (Array.isArray(res[res.length - 3])) return res.slice(0, res.length - 3);
-
-    // NOTE: If gradio at some point stops sending outputs, this may break something
+    res[0] = id;
     return res;
 }
 
-function setSubmitButtonsVisibility(tabname, showInterrupt, showSkip, showInterrupting) {
-    gradioApp().getElementById(tabname + "_interrupt").style.display = showInterrupt ? "block" : "none";
-    gradioApp().getElementById(tabname + "_skip").style.display = showSkip ? "block" : "none";
-    gradioApp().getElementById(tabname + "_interrupting").style.display = showInterrupting ? "block" : "none";
+function setGenerationState(tabname, state) {
+    const row = gradioApp().getElementById(tabname + "_generate_box");
+    if (row) row.dataset.generationState = state;
 }
 
 function showSubmitButtons(tabname, show) {
-    setSubmitButtonsVisibility(tabname, !show, !show, false);
+    setGenerationState(tabname, show ? "idle" : "running");
 }
 
 function showSubmitInterruptingPlaceholder(tabname) {
-    setSubmitButtonsVisibility(tabname, false, true, true);
+    setGenerationState(tabname, "interrupting");
 }
 
 function showRestoreProgressButton(tabname, show) {
@@ -154,56 +175,166 @@ function showRestoreProgressButton(tabname, show) {
     button.style.setProperty("display", show ? "flex" : "none", "important");
 }
 
-function submit() {
-    showSubmitButtons("txt2img", false);
+const preparingGeneration = new Map();
 
-    const id = randomId();
-    localSet("txt2img_task_id", id);
+function canSubmitGeneration(tabname) {
+    const app = gradioApp();
+    const state = app.getElementById(tabname + "_generate_box")?.dataset.generationState;
+    const button = app.getElementById(tabname + "_generate");
+    return (!state || state === "idle") && button && !button.disabled && !preparingGeneration.has(button.id);
+}
 
-    requestProgress(
-        id,
-        gradioApp().getElementById("txt2img_gallery_container"),
-        gradioApp().getElementById("txt2img_gallery"),
-        function () {
-            if (localGet("txt2img_task_id") !== id) return;
-            showSubmitButtons("txt2img", true);
-            localRemove("txt2img_task_id");
-            showRestoreProgressButton("txt2img", false);
+function finishPreparingGeneration(buttonId) {
+    const pending = preparingGeneration.get(buttonId);
+    if (!pending) return;
+    clearTimeout(pending.timeout);
+    pending.button.removeAttribute("aria-busy");
+    pending.progressBar?.remove();
+    preparingGeneration.delete(buttonId);
+}
+
+window.addEventListener("click", (event) => {
+    const button = event.composedPath().find((node) => node?.matches?.("button#txt2img_generate, button#img2img_generate"));
+    if (!button || button.disabled || event.defaultPrevented) return;
+
+    // Gradio runs extensions' click callbacks before submit(). Give immediate
+    // feedback without disabling the button or bypassing those callbacks.
+    const tabname = button.id.slice(0, -"_generate".length);
+    if (!canSubmitGeneration(tabname)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+    }
+    const buttonId = button.id;
+    button.setAttribute("aria-busy", "true");
+    const progressBar = createProgressBar(gradioApp().getElementById(tabname + "_gallery_container"), "Preparing generation...");
+    const timeout = setTimeout(() => finishPreparingGeneration(buttonId), 30_000);
+    preparingGeneration.set(buttonId, {button, timeout, progressBar});
+}, true);
+
+const generationProgress = new Map();
+const generationDeliveryGrace = 5000;
+
+function generationOutput(tabname) {
+    const app = gradioApp();
+    const gallery = app.getElementById(tabname + "_gallery");
+    const player = app.getElementById(tabname + "_player");
+    // Use the grid sources so selecting a thumbnail or showing a live preview
+    // doesn't look like a new Gradio result.
+    const images = Array.from(gallery?.querySelectorAll(".thumbnail-lg :is(img, video, source)") ?? [],
+        (media) => media.getAttribute("src")).filter(Boolean);
+    const video = player?.querySelector("video[src], video source[src]")?.getAttribute("src");
+    const log = app.getElementById("html_log_" + tabname)?.innerHTML;
+    return [images.length ? JSON.stringify(images) : "", video, log];
+}
+
+function clearGenerationProgress(tabname, task) {
+    const key = tabname + "_task_id";
+    task.stop();
+    generationProgress.delete(tabname);
+    if (localGet(key) === task.id) localRemove(key);
+    showSubmitButtons(tabname, true);
+    showRestoreProgressButton(tabname, localGet(key));
+}
+
+function finishGeneration(tabname, source, successful) {
+    const task = generationProgress.get(tabname);
+    if (!task || task.source !== source) return;
+    // A server-side job may still be recoverable if Gradio could not deliver
+    // its outputs. Leave polling/Restore available for an accepted task.
+    if (!successful && task.accepted) return;
+    clearGenerationProgress(tabname, task);
+}
+
+function watchGenerationProgress(tabname, id, restoring = false, source = null) {
+    const key = tabname + "_task_id";
+    const previous = generationProgress.get(tabname);
+    if (restoring && previous?.id === id && !previous.offered) return;
+    previous?.stop();
+
+    const app = gradioApp();
+    const output = app.getElementById(tabname + "_results_panel");
+    const baseline = restoring && previous?.id === id ? previous.baseline : output && generationOutput(tabname);
+    let observer, stopPolling, deliveryTimer;
+    let pollingFinished = false;
+    const task = {
+        id, baseline, source, offered: false, accepted: false,
+        stop() {
+            observer?.disconnect();
+            stopPolling?.();
+            clearTimeout(deliveryTimer);
         },
-    );
+    };
+    generationProgress.set(tabname, task);
+    showRestoreProgressButton(tabname, false);
+    if (restoring) showSubmitInterruptingPlaceholder(tabname);
+    else showSubmitButtons(tabname, false);
 
-    const res = create_submit_args(arguments);
-    res[0] = id;
-    return res;
+    function checkDelivery() {
+        if (!baseline || generationProgress.get(tabname) !== task) return false;
+        // Svelte, live previews, and extensions can mutate the output panel
+        // while synthesis is active. Only task polling can end that state.
+        if (!restoring && !pollingFinished) return false;
+        const delivered = generationOutput(tabname).some((value, index) => value && value !== baseline[index]);
+        if (!delivered) return false;
+
+        clearGenerationProgress(tabname, task);
+        return true;
+    }
+
+    if (output) {
+        // Completion of /internal/progress precedes Gradio's output updates.
+        observer = new MutationObserver(checkDelivery);
+        observer.observe(output, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["src"]});
+    }
+    stopPolling = requestProgress(
+        id,
+        app.getElementById(tabname + "_gallery_container"),
+        app.getElementById(tabname + "_gallery"),
+        function () {
+            pollingFinished = true;
+            if (generationProgress.get(tabname) !== task || checkDelivery()) return;
+            showSubmitButtons(tabname, true);
+            deliveryTimer = setTimeout(() => {
+                if (generationProgress.get(tabname) !== task || checkDelivery()) return;
+                task.offered = true;
+                showRestoreProgressButton(tabname, localGet(key) === id);
+            }, generationDeliveryGrace);
+        },
+        (res) => { task.accepted ||= res.queued || res.active || res.completed; },
+        restoring ? 0 : undefined,
+    );
+}
+
+function submitGeneration(tabname, args, source = "submit") {
+    finishPreparingGeneration(tabname + "_generate");
+    const id = randomId();
+    localSet(tabname + "_task_id", id);
+    watchGenerationProgress(tabname, id, false, source);
+
+    return create_submit_args(args, id);
+}
+
+function submit() {
+    return submitGeneration("txt2img", arguments);
+}
+
+function submit_txt2img_prompt() {
+    return submitGeneration("txt2img", arguments, "prompt");
 }
 
 function submit_txt2img_upscale() {
-    const res = submit(...arguments);
+    const res = submitGeneration("txt2img", arguments, "upscale");
     res[2] = selected_gallery_index();
     return res;
 }
 
 function submit_img2img() {
-    showSubmitButtons("img2img", false);
+    return submitGeneration("img2img", arguments);
+}
 
-    const id = randomId();
-    localSet("img2img_task_id", id);
-
-    requestProgress(
-        id,
-        gradioApp().getElementById("img2img_gallery_container"),
-        gradioApp().getElementById("img2img_gallery"),
-        function () {
-            if (localGet("img2img_task_id") !== id) return;
-            showSubmitButtons("img2img", true);
-            localRemove("img2img_task_id");
-            showRestoreProgressButton("img2img", false);
-        },
-    );
-
-    const res = create_submit_args(arguments);
-    res[0] = id;
-    return res;
+function submit_img2img_prompt() {
+    return submitGeneration("img2img", arguments, "prompt");
 }
 
 function submit_extras() {
@@ -220,53 +351,22 @@ function submit_extras() {
         },
     );
 
-    const res = create_submit_args(arguments);
-    res[0] = id;
-    return res;
+    return create_submit_args(arguments, id);
+}
+
+function restoreGenerationProgress(tabname) {
+    const id = localGet(tabname + "_task_id");
+    if (id) watchGenerationProgress(tabname, id, true);
+    else showRestoreProgressButton(tabname, false);
+    return id;
 }
 
 function restoreProgressTxt2img() {
-    showRestoreProgressButton("txt2img", false);
-    const id = localGet("txt2img_task_id");
-
-    if (id) {
-        showSubmitInterruptingPlaceholder("txt2img");
-        requestProgress(
-            id,
-            gradioApp().getElementById("txt2img_gallery_container"),
-            gradioApp().getElementById("txt2img_gallery"),
-            function () {
-                if (localGet("txt2img_task_id") !== id) return;
-                showSubmitButtons("txt2img", true);
-            },
-            null,
-            0,
-        );
-    }
-
-    return id;
+    return restoreGenerationProgress("txt2img");
 }
 
 function restoreProgressImg2img() {
-    showRestoreProgressButton("img2img", false);
-    const id = localGet("img2img_task_id");
-
-    if (id) {
-        showSubmitInterruptingPlaceholder("img2img");
-        requestProgress(
-            id,
-            gradioApp().getElementById("img2img_gallery_container"),
-            gradioApp().getElementById("img2img_gallery"),
-            function () {
-                if (localGet("img2img_task_id") !== id) return;
-                showSubmitButtons("img2img", true);
-            },
-            null,
-            0,
-        );
-    }
-
-    return id;
+    return restoreGenerationProgress("img2img");
 }
 
 /**
@@ -313,8 +413,15 @@ function restoreStyleDeselection(tabname) {
 }
 
 onUiLoaded(function () {
-    showRestoreProgressButton("txt2img", localGet("txt2img_task_id"));
-    showRestoreProgressButton("img2img", localGet("img2img_task_id"));
+    function syncRestoreButtons() {
+        for (const tabname of ["txt2img", "img2img"]) {
+            const id = localGet(tabname + "_task_id");
+            const task = generationProgress.get(tabname);
+            showRestoreProgressButton(tabname, id && (!task || (task.id === id && task.offered)));
+        }
+    }
+    syncRestoreButtons();
+    onUiUpdate(syncRestoreButtons);
     setupResolutionPasting("txt2img");
     setupResolutionPasting("img2img");
     restoreStyleDeselection("txt2img");
@@ -326,9 +433,7 @@ function modelmerger() {
     const id = randomId();
     requestProgress(id, gradioApp().getElementById("modelmerger_results_panel"), null, function () { });
 
-    const res = create_submit_args(arguments);
-    res[0] = id;
-    return res;
+    return create_submit_args(arguments, id);
 }
 
 function ask_for_style_name(_, prompt_text, negative_prompt_text) {
@@ -346,38 +451,44 @@ function confirm_clear_prompt(prompt, negative_prompt) {
 }
 
 function load_webui_settings() {
-    const json_elem = gradioApp().getElementById("settings_json");
-    if (json_elem == null) {
+    const textarea = gradioApp().querySelector("#settings_json textarea");
+    let settingsJson;
+    function readSettings() {
+        const value = textarea?.value;
+        if (!value) return false;
+        if (settingsJson === value) return true;
+        try {
+            const settings = JSON.parse(value);
+            if (!settings || typeof settings !== "object" || Array.isArray(settings)) return false;
+            opts = settings;
+            settingsJson = value;
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    if (!readSettings()) {
         setTimeout(load_webui_settings, 50);
         return;
     }
 
-    const textarea = json_elem.querySelector("textarea");
-    const jsdata = textarea.value;
-    opts = JSON.parse(jsdata);
-
-    executeCallbacks(optionsAvailableCallbacks); // global optionsAvailableCallbacks
-    executeCallbacks(optionsChangedCallbacks); // global optionsChangedCallbacks
-
+    const valueProp = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
     Object.defineProperty(textarea, "value", {
         set: function (newValue) {
-            const valueProp = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
-            const oldValue = valueProp.get.call(textarea);
+            const previous = settingsJson;
             valueProp.set.call(textarea, newValue);
-
-            if (oldValue != newValue) {
-                opts = JSON.parse(textarea.value);
+            if (readSettings() && settingsJson !== previous) {
+                executeCallbacks(optionsChangedCallbacks);
             }
-
-            executeCallbacks(optionsChangedCallbacks);
         },
         get: function () {
-            const valueProp = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
             return valueProp.get.call(textarea);
         },
     });
 
-    json_elem.parentElement.style.display = "none";
+    executeCallbacks(optionsAvailableCallbacks);
+    executeCallbacks(optionsChangedCallbacks);
 }
 
 onOptionsChanged(function () {
@@ -447,14 +558,20 @@ function selectCheckpoint(name, vaeTE) {
     gradioApp().getElementById("change_checkpoint").click();
 }
 
-function currentImg2imgSourceResolution(w, h, r) {
-    const img = gradioApp().querySelector('#mode_img2img > div[style="display: block;"] :is(img, canvas)');
-    if (!img) return [0, 0, r];
-    const width = img.naturalWidth || img.width;
-    const height = img.naturalHeight || img.height;
-    const _step = parseInt(opts.res_step);
+function currentImg2imgSourceResolution(w, h, ...rest) {
+    const selectors = [
+        '#img2img_image .forge-image-container img',
+        '#img2img_sketch .forge-image-container img',
+        '#img2maskimg .forge-image-container img',
+        '#inpaint_sketch .forge-image-container img',
+        '#img_inpaint_base [data-testid=image] img',
+    ];
+    const selector = selectors[get_tab_index("mode_img2img")];
+    const image = selector ? gradioApp().querySelector(selector) : null;
+    if (!image?.naturalWidth || !image.naturalHeight) return [0, 0, ...rest];
 
-    return [sRound(width, _step), sRound(height, _step), r];
+    const step = Number(opts.res_step) || 8;
+    return [sRound(image.naturalWidth, step), sRound(image.naturalHeight, step), ...rest];
 }
 
 function updateImg2imgResizeToTextAfterChangingImage() {
@@ -462,7 +579,7 @@ function updateImg2imgResizeToTextAfterChangingImage() {
     // There may be a better solution, but this is simple and straightforward so I'm going with it.
 
     setTimeout(function () {
-        gradioApp().getElementById("img2img_update_resize_to").click();
+        gradioApp().getElementById("img2img_update_resize_to")?.click();
     }, 500);
 
     return [];

@@ -4,6 +4,7 @@ if __name__ == "__main__":
 
 import os
 import time
+import webbrowser
 from threading import Thread
 
 from fastapi import Request
@@ -72,6 +73,7 @@ def webui_worker():
     launch_api = cmd_opts.api
 
     from modules import (
+        extensions,
         progress,
         script_callbacks,
         shared,
@@ -103,7 +105,19 @@ def webui_worker():
             elif shared.opts.auto_launch_browser == "Local":
                 auto_launch_browser = not cmd_opts.webui_is_non_local
 
+        from modules.paths_internal import script_path
         from modules_forge.forge_canvas.canvas import canvas_head, canvas_js_root_path
+
+        # script_path is not covered by the default `gradio_allowed_path` when using --data-dir
+        static_paths = [os.path.join(script_path, name) for name in ("html", "javascript", "modules/web", "script.js", "style.css")]
+        for ext in extensions.active():
+            if not ext.is_builtin:
+                continue
+            for suffix in (".js", ".mjs"):
+                static_paths.extend(file.path for file in ext.list_files("javascript", suffix))
+            stylesheet = os.path.join(ext.path, "style.css")
+            if os.path.isfile(stylesheet):
+                static_paths.append(stylesheet)
 
         app, local_url, share_url = shared.demo.launch(
             share=cmd_opts.share,
@@ -114,14 +128,17 @@ def webui_worker():
             ssl_verify=cmd_opts.disable_tls_verify,
             debug=cmd_opts.gradio_debug,
             auth=gradio_auth_creds,
-            inbrowser=auto_launch_browser,
+            inbrowser=False,
             prevent_thread_lock=True,
-            allowed_paths=cmd_opts.gradio_allowed_path + [canvas_js_root_path],
+            allowed_paths=cmd_opts.gradio_allowed_path + [canvas_js_root_path, *static_paths],
             app_kwargs={
                 "docs_url": "/docs",
                 "redoc_url": "/redoc",
                 "exception_handlers": {Exception: _handle_exception},
-                "middleware": [Middleware(initialize_util.GradioLayoutIndexMiddleware)],
+                "middleware": [
+                    Middleware(initialize_util.GradioUIRevisionMiddleware, revision=str(shared.demo.app_id)),
+                    Middleware(initialize_util.GradioLayoutIndexMiddleware),
+                ],
             },
             root_path=f"/{cmd_opts.subpath}" if cmd_opts.subpath else "",
             theme=shared.gradio_theme,
@@ -153,6 +170,10 @@ def webui_worker():
 
         timer.startup_record = startup_timer.dump()
         print(f"Startup time: {startup_timer.summary()}.")
+
+        if auto_launch_browser:
+            # Routes and extension callbacks must be ready before the first page load.
+            webbrowser.open(share_url or local_url)
 
         try:
             while True:

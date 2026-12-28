@@ -4,9 +4,10 @@ function rememberGallerySelection() { }
 
 function getGallerySelectedIndex() { }
 
-function request(url, data, handler, errorHandler) {
+function request(url, data, handler, errorHandler, timeout = 0) {
     let xhr = new XMLHttpRequest();
     xhr.open("POST", url, true);
+    xhr.timeout = timeout;
     xhr.setRequestHeader("Content-Type", "application/json");
     xhr.onreadystatechange = function () {
         if (xhr.readyState === 4) {
@@ -25,6 +26,7 @@ function request(url, data, handler, errorHandler) {
     };
     let js = JSON.stringify(data);
     xhr.send(js);
+    return xhr;
 }
 
 function pad2(x) {
@@ -71,28 +73,66 @@ function randomId() {
     );
 }
 
+function createProgressBar(container, label) {
+    if (!container?.parentNode) return;
+
+    const panel = container.closest?.('[id$="_results_panel"]');
+    const parent = panel || container.parentNode;
+    const bar = document.createElement("div");
+    bar.className = panel ? "progressDiv progressDiv-output" : "progressDiv";
+    bar.style.display = opts.show_progressbar ? "" : "none";
+    const fill = document.createElement("div");
+    fill.className = "progress";
+    const status = document.createElement("span");
+    status.className = "progress-status";
+    bar.appendChild(fill);
+    bar.appendChild(status);
+    parent.insertBefore(bar, panel ? panel.firstElementChild : container);
+
+    function update(text, progress = 0) {
+        fill.style.width = progress * 100 + "%";
+        status.textContent = text;
+    }
+    update(label);
+    return {update, remove: () => bar.remove()};
+}
+
 // starts sending progress requests to "/internal/progress" uri, creating progressbar above progressbarContainer element and
 // preview inside gallery element. Cleans up all created stuff when the task is over and calls atEnd.
 // calls onProgress every time there is a progress update
 function requestProgress(id_task, progressbarContainer, gallery, atEnd, onProgress, inactivityTimeout = 40) {
+    const progressBar = createProgressBar(progressbarContainer, "Waiting...");
+
     let dateStart = new Date();
     let wasEverActive = false;
-    let parentProgressbar = progressbarContainer.parentNode;
     let wakeLock = null;
+    let requestingWakeLock = false;
+    let stopped = false;
+    let progressRequest, previewRequest, progressTimer, previewTimer;
+    let progressFailures = 0;
+    let previewFailures = 0;
+    const requestTimeout = 10_000;
+    const maxFailures = 4;
+    const refreshPeriod = () => opts.live_preview_refresh_period || 500;
+    const retryDelay = (failures) => Math.min(refreshPeriod() * 2 ** (failures - 1), 5000);
 
-    if (gallery && gallery.classList.contains("hidden")) gallery = gallery.parentElement.querySelector(".gradio-video");
+    if (gallery?.classList.contains("hidden")) gallery = gallery.parentElement.querySelector(".gradio-video");
 
     let requestWakeLock = async function () {
-        if (!opts.prevent_screen_sleep_during_generation || wakeLock) return;
+        if (!opts.prevent_screen_sleep_during_generation || wakeLock || requestingWakeLock) return;
+        requestingWakeLock = true;
         try {
             wakeLock = await navigator.wakeLock.request("screen");
+            if (stopped) releaseWakeLock();
         } catch (err) {
             console.error("Wake Lock is not supported.");
+        } finally {
+            requestingWakeLock = false;
         }
     };
 
     let releaseWakeLock = async function () {
-        if (!opts.prevent_screen_sleep_during_generation || !wakeLock) return;
+        if (!wakeLock) return;
         try {
             await wakeLock.release();
             wakeLock = null;
@@ -101,44 +141,44 @@ function requestProgress(id_task, progressbarContainer, gallery, atEnd, onProgre
         }
     };
 
-    let divProgress = document.createElement("div");
-    divProgress.className = "progressDiv";
-    divProgress.style.display = opts.show_progressbar ? "block" : "none";
-    let divInner = document.createElement("div");
-    divInner.className = "progress";
-
-    divProgress.appendChild(divInner);
-    parentProgressbar.insertBefore(divProgress, progressbarContainer);
-
     let livePreview = null;
+    let previewSequence = 0;
+    let displayedPreview = 0;
 
-    let removeProgressBar = function () {
+    function stop() {
+        if (stopped) return;
+        stopped = true;
+        clearTimeout(progressTimer);
+        clearTimeout(previewTimer);
+        progressRequest?.abort();
+        previewRequest?.abort();
         releaseWakeLock();
-        if (!divProgress) return;
 
         setTitle("");
-        parentProgressbar.removeChild(divProgress);
-        if (gallery && livePreview) gallery.removeChild(livePreview);
+        progressBar?.remove();
+        livePreview?.remove();
+    }
+
+    function finish() {
+        stop();
         atEnd();
+    }
 
-        divProgress = null;
-    };
-
-    let funProgress = function (id_task) {
+    let funProgress = function () {
         requestWakeLock();
-        request(
+        progressRequest = request(
             "./internal/progress",
             { id_task: id_task, live_preview: false },
             function (res) {
+                if (stopped) return;
+                progressFailures = 0;
+                onProgress?.(res);
                 if (res.completed) {
-                    removeProgressBar();
+                    finish();
                     return;
                 }
 
                 let progressText = "";
-
-                divInner.style.width = (res.progress || 0) * 100.0 + "%";
-                divInner.style.background = res.progress ? "" : "transparent";
 
                 if (res.progress > 0) {
                     progressText = ((res.progress || 0) * 100.0).toFixed(0) + "%";
@@ -154,51 +194,51 @@ function requestProgress(id_task, progressbarContainer, gallery, atEnd, onProgre
                     progressText = res.textinfo + " " + progressText;
                 }
 
-                divInner.textContent = progressText;
+                progressBar?.update(progressText.trim() || (res.active ? "Generating..." : "Waiting..."), res.progress || 0);
 
                 let elapsedFromStart = (new Date() - dateStart) / 1000;
 
                 if (res.active) wasEverActive = true;
 
                 if (!res.active && wasEverActive) {
-                    removeProgressBar();
+                    finish();
                     return;
                 }
 
                 if (elapsedFromStart > inactivityTimeout && !res.queued && !res.active) {
-                    removeProgressBar();
+                    finish();
                     return;
                 }
 
-                if (onProgress) {
-                    onProgress(res);
-                }
-
-                setTimeout(() => {
-                    funProgress(id_task, res.id_live_preview);
-                }, opts.live_preview_refresh_period || 500);
+                if (!stopped) progressTimer = setTimeout(funProgress, refreshPeriod());
             },
             function () {
-                removeProgressBar();
+                if (stopped) return;
+                if (++progressFailures >= maxFailures) finish();
+                else progressTimer = setTimeout(funProgress, retryDelay(progressFailures));
             },
+            requestTimeout,
         );
     };
 
-    let funLivePreview = function (id_task, id_live_preview) {
-        request(
+    let funLivePreview = function (id_live_preview) {
+        previewRequest = request(
             "./internal/progress",
             { id_task: id_task, id_live_preview: id_live_preview },
             function (res) {
-                if (!divProgress) {
-                    return;
-                }
+                if (stopped) return;
+                previewFailures = 0;
 
                 if (res.live_preview && gallery) {
+                    const sequence = ++previewSequence;
                     let img = new Image();
                     img.onload = function () {
+                        if (stopped || sequence <= displayedPreview) return;
+                        displayedPreview = sequence;
                         if (!livePreview) {
                             livePreview = document.createElement("div");
                             livePreview.className = "livePreview";
+                            gallery.classList.add("live-preview-anchor");
                             gallery.insertBefore(livePreview, gallery.firstElementChild);
                         }
 
@@ -210,19 +250,23 @@ function requestProgress(id_task, progressbarContainer, gallery, atEnd, onProgre
                     img.src = res.live_preview;
                 }
 
-                setTimeout(() => {
-                    funLivePreview(id_task, res.id_live_preview);
-                }, opts.live_preview_refresh_period || 500);
+                previewTimer = setTimeout(() => funLivePreview(res.id_live_preview), refreshPeriod());
             },
             function () {
-                removeProgressBar();
+                if (stopped) return;
+                if (++previewFailures < maxFailures) {
+                    previewTimer = setTimeout(() => funLivePreview(id_live_preview), retryDelay(previewFailures));
+                }
             },
+            requestTimeout,
         );
     };
 
-    funProgress(id_task, 0);
+    funProgress();
 
     if (gallery) {
-        funLivePreview(id_task, 0);
+        funLivePreview(0);
     }
+
+    return stop;
 }

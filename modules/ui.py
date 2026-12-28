@@ -110,6 +110,14 @@ def cleanup():
         sd_models.unload_model_weights()
 
 
+def track_generation_result(event, tab, source):
+    # Gradio 6 delivers outputs before success, and queue/input errors may
+    # never make it to Forge's progress endpoint.
+    event.success(fn=None, js=f'() => {{ finishGeneration("{tab}", "{source}", true); }}', queue=False, show_progress="hidden")
+    event.failure(fn=None, js=f'() => {{ finishGeneration("{tab}", "{source}", false); }}', queue=False, show_progress="hidden")
+    event.then(fn=cleanup, show_progress="hidden")
+
+
 # Using constants for these since the variation selector isn't visible.
 # Important that they exactly match script.js for tooltip to work.
 random_symbol = "\U0001f3b2\ufe0f"  # 🎲️
@@ -246,7 +254,7 @@ def create_ui():
         toprow = ui_toprow.Toprow(is_img2img=False)
 
         dummy_component = gr.Textbox(visible=False)
-        dummy_component_number = gr.Number(visible=False)
+        dummy_component_number = gr.Number(visible=False, precision=0)
 
         extra_tabs = gr.Tabs(elem_id="txt2img_extra_tabs", elem_classes=["extra-networks"])
         extra_tabs.__enter__()
@@ -328,9 +336,9 @@ def create_ui():
 
                                 with FormRow(elem_id="txt2img_hires_fix_row4", variant="compact", visible=shared.opts.hires_fix_show_prompts) as hr_prompts_container:
                                     with gr.Column():
-                                        hr_prompt = gr.Textbox(label="Hires prompt", elem_id="hires_prompt", show_label=False, lines=3, placeholder="Prompt for hires fix pass.\nLeave empty to use the same prompt as in first pass.", elem_classes=["prompt"])
+                                        hr_prompt = gr.Textbox(value="", label="Hires prompt", elem_id="hires_prompt", show_label=False, lines=3, placeholder="Prompt for hires fix pass.\nLeave empty to use the same prompt as in first pass.", elem_classes=["prompt"])
                                     with gr.Column():
-                                        hr_negative_prompt = gr.Textbox(label="Hires negative prompt", elem_id="hires_neg_prompt", show_label=False, lines=3, placeholder="Negative prompt for hires fix pass.\nLeave empty to use the same negative prompt as in first pass.", elem_classes=["prompt"])
+                                        hr_negative_prompt = gr.Textbox(value="", label="Hires negative prompt", elem_id="hires_neg_prompt", show_label=False, lines=3, placeholder="Negative prompt for hires fix pass.\nLeave empty to use the same negative prompt as in first pass.", elem_classes=["prompt"])
 
                                 hr_cfg.change(fn=use_cfg, inputs=[hr_cfg], outputs=[hr_negative_prompt], queue=False, show_progress=False)
 
@@ -403,44 +411,28 @@ def create_ui():
                 override_settings,
             ] + custom_inputs
 
-            txt2img_outputs = [
-                output_panel.gallery,
-                output_panel.player,
-                output_panel.generation_info,
-                output_panel.infotext,
-                output_panel.html_log,
-            ]
+            txt2img_outputs = output_panel.generation_outputs()
 
             txt2img_args = dict(
-                fn=wrap_gradio_gpu_call(modules.txt2img.txt2img, extra_outputs=[None, None, "", ""]),
+                fn=wrap_gradio_gpu_call(modules.txt2img.txt2img, extra_outputs=lambda: [gr.skip() for _ in range(4)], restore_result=True),
                 _js="submit",
                 inputs=txt2img_inputs,
                 outputs=txt2img_outputs,
                 show_progress=False,
             )
 
-            toprow.prompt.submit(**txt2img_args).then(fn=cleanup)
-            toprow.submit.click(**txt2img_args).then(fn=cleanup)
-
-            def select_gallery_image(index):
-                index = int(index)
-                if getattr(shared.opts, "hires_button_gallery_insert", False):
-                    index += 1
-                return gr.update(selected_index=index)
+            track_generation_result(toprow.prompt.submit(**(txt2img_args | {"_js": "submit_txt2img_prompt"})), "txt2img", "prompt")
+            track_generation_result(toprow.submit.click(**txt2img_args), "txt2img", "submit")
 
             txt2img_upscale_inputs = txt2img_inputs[0:1] + [output_panel.gallery, dummy_component_number, output_panel.generation_info] + txt2img_inputs[1:]
-            output_panel.button_upscale.click(
-                fn=wrap_gradio_gpu_call(modules.txt2img.txt2img_upscale, extra_outputs=[None, "", ""]),
+            upscale = output_panel.button_upscale.click(
+                fn=wrap_gradio_gpu_call(modules.txt2img.txt2img_upscale, extra_outputs=lambda: [gr.skip() for _ in range(4)], restore_result=True),
                 _js="submit_txt2img_upscale",
                 inputs=txt2img_upscale_inputs,
-                outputs=[
-                    output_panel.gallery,
-                    output_panel.generation_info,
-                    output_panel.infotext,
-                    output_panel.html_log,
-                ],
+                outputs=txt2img_outputs,
                 show_progress=False,
-            ).then(fn=select_gallery_image, js="selected_gallery_index", inputs=[dummy_component], outputs=[output_panel.gallery])
+            )
+            track_generation_result(upscale, "txt2img", "upscale")
 
             res_switch_btn.click(lambda w, h: (h, w), inputs=[width, height], outputs=[width, height], show_progress=False)
 
@@ -448,12 +440,7 @@ def create_ui():
                 fn=progress.restore_progress,
                 _js="restoreProgressTxt2img",
                 inputs=[dummy_component],
-                outputs=[
-                    output_panel.gallery,
-                    output_panel.generation_info,
-                    output_panel.infotext,
-                    output_panel.html_log,
-                ],
+                outputs=txt2img_outputs,
                 show_progress=False,
             )
 
@@ -547,9 +534,9 @@ def create_ui():
                         toprow.create_inline_toprow_prompts()
 
                     if category == "image":
-                        with gr.Tabs(elem_id="mode_img2img"):
-                            img2img_selected_tab = gr.Number(value=0, visible=False)
-
+                        img2img_selected_tab = gr.Number(value=0, visible=False)
+                        # Send-to buttons locate modes by their tab button ID.
+                        with gr.Tabs(elem_id="mode_img2img", overflow_behavior="wrap"):
                             with gr.TabItem("img2img", id="img2img", elem_id="img2img_img2img_tab") as tab_img2img:
                                 init_img = ForgeCanvas(elem_id="img2img_image", no_scribbles=True)
                                 add_copy_image_controls("img2img", init_img)
@@ -571,20 +558,20 @@ def create_ui():
                                 init_mask_inpaint = gr.Image(label="Mask", source="upload", interactive=True, type="pil", image_mode="RGBA", elem_id="img_inpaint_mask")
 
                             with gr.TabItem("Batch", id="batch", elem_id="img2img_batch_tab") as tab_batch:
+                                img2img_batch_source_type = gr.Textbox(visible=False, value="upload")
                                 with gr.Tabs(elem_id="img2img_batch_source"):
-                                    img2img_batch_source_type = gr.Textbox(visible=False, value="upload")
                                     with gr.TabItem("Upload", id="batch_upload", elem_id="img2img_batch_upload_tab") as tab_batch_upload:
                                         img2img_batch_upload = gr.Files(label="Files", interactive=True, elem_id="img2img_batch_upload")
                                     with gr.TabItem("From directory", id="batch_from_dir", elem_id="img2img_batch_from_dir_tab") as tab_batch_from_dir:
                                         hidden = "<br>Disabled when launched with --hide-ui-dir-config." if shared.cmd_opts.hide_ui_dir_config else ""
                                         gr.HTML("<p style='padding-bottom: 1em;' class=\"text-gray-500\">Process images in a directory on the same machine where the server is running." + "<br>Use an empty output directory to save pictures normally instead of writing to the output directory." + f"<br>Add inpaint batch mask directory to enable inpaint batch processing." f"{hidden}</p>")
-                                        img2img_batch_input_dir = gr.Textbox(label="Input directory", **shared.hide_dirs, elem_id="img2img_batch_input_dir")
-                                        img2img_batch_output_dir = gr.Textbox(label="Output directory", **shared.hide_dirs, elem_id="img2img_batch_output_dir")
-                                        img2img_batch_inpaint_mask_dir = gr.Textbox(label="Inpaint batch mask directory (required for inpaint batch processing only)", **shared.hide_dirs, elem_id="img2img_batch_inpaint_mask_dir")
+                                        img2img_batch_input_dir = gr.Textbox(value="", label="Input directory", **shared.hide_dirs, elem_id="img2img_batch_input_dir")
+                                        img2img_batch_output_dir = gr.Textbox(value="", label="Output directory", **shared.hide_dirs, elem_id="img2img_batch_output_dir")
+                                        img2img_batch_inpaint_mask_dir = gr.Textbox(value="", label="Inpaint batch mask directory (required for inpaint batch processing only)", **shared.hide_dirs, elem_id="img2img_batch_inpaint_mask_dir")
                                 tab_batch_upload.select(fn=lambda: "upload", outputs=[img2img_batch_source_type])
                                 tab_batch_from_dir.select(fn=lambda: "from dir", outputs=[img2img_batch_source_type])
                                 with InputAccordion(False, label="Append PNG Info", elem_id="img2img_batch_use_png_info") as img2img_batch_use_png_info:
-                                    img2img_batch_png_info_dir = gr.Textbox(label="PNG info directory", **shared.hide_dirs, placeholder="Leave empty to use input directory", elem_id="img2img_batch_png_info_dir")
+                                    img2img_batch_png_info_dir = gr.Textbox(value="", label="PNG info directory", **shared.hide_dirs, placeholder="Leave empty to use input directory", elem_id="img2img_batch_png_info_dir")
                                     img2img_batch_png_info_props = gr.CheckboxGroup(["Prompt", "Negative prompt", "Seed", "CFG scale", "Sampler", "Steps", "Model hash", "Filename"], label="Parameters to take from png info", info="Prompts from png info will be appended to prompts set in ui.")
 
                             img2img_tabs = [tab_img2img, tab_sketch, tab_inpaint, tab_inpaint_color, tab_inpaint_upload, tab_batch]
@@ -603,11 +590,7 @@ def create_ui():
                                 fn=copyCanvas_img2img,
                                 inputs=[elem.background, elem.foreground, img2img_selected_tab],
                                 outputs=[copy_image_destinations[name].background, copy_image_destinations[name].foreground],
-                            )
-                            button.click(
-                                fn=None,
-                                _js=f"switch_to_{name.replace(' ', '_')}",
-                            )
+                            ).success(fn=None, js=f"switch_to_{name}")
 
                         with FormRow():
                             resize_mode = gr.Radio(label="Resize Mode", elem_id="resize_mode", choices=["Just Resize", "Crop and Resize", "Resize and Fill", "Latent Upscale", "Preserve Aspect Ratio"], type="index", value="Crop and Resize")
@@ -774,22 +757,17 @@ def create_ui():
                 img2img_batch_upload,
             ] + custom_inputs
 
+            img2img_outputs = output_panel.generation_outputs()
             img2img_args = dict(
-                fn=wrap_gradio_gpu_call(modules.img2img.img2img, extra_outputs=[None, None, "", ""]),
+                fn=wrap_gradio_gpu_call(modules.img2img.img2img, extra_outputs=lambda: [gr.skip() for _ in range(4)], restore_result=True),
                 _js="submit_img2img",
                 inputs=submit_img2img_inputs,
-                outputs=[
-                    output_panel.gallery,
-                    output_panel.player,
-                    output_panel.generation_info,
-                    output_panel.infotext,
-                    output_panel.html_log,
-                ],
+                outputs=img2img_outputs,
                 show_progress=False,
             )
 
-            toprow.prompt.submit(**img2img_args).then(fn=cleanup)
-            toprow.submit.click(**img2img_args).then(fn=cleanup)
+            track_generation_result(toprow.prompt.submit(**(img2img_args | {"_js": "submit_img2img_prompt"})), "img2img", "prompt")
+            track_generation_result(toprow.submit.click(**img2img_args), "img2img", "submit")
 
             res_switch_btn.click(lambda w, h: (h, w), inputs=[width, height], outputs=[width, height], show_progress=False)
 
@@ -805,12 +783,7 @@ def create_ui():
                 fn=progress.restore_progress,
                 _js="restoreProgressImg2img",
                 inputs=[dummy_component],
-                outputs=[
-                    output_panel.gallery,
-                    output_panel.generation_info,
-                    output_panel.infotext,
-                    output_panel.html_log,
-                ],
+                outputs=img2img_outputs,
                 show_progress=False,
             )
 
@@ -865,7 +838,8 @@ def create_ui():
     with gr.Blocks(analytics_enabled=False) as pnginfo_interface:
         with ResizeHandleRow(equal_height=False):
             with gr.Column(variant="panel"):
-                image = gr.Image(elem_id="pnginfo_image", label="Source", source="upload", interactive=True, type="pil", height="50vh", image_mode="RGBA")
+                image = gr.Image(elem_id="pnginfo_image", label="Source", sources="upload", interactive=True, type="pil", height="50vh", image_mode="RGBA")
+                parameters_copypaste.add_paste_fields("pnginfo", image, None)
 
             with gr.Column(variant="panel"):
                 html = gr.HTML()
@@ -920,7 +894,9 @@ def create_ui():
 
         parameters_copypaste.connect_paste_params_buttons()
 
-        with gr.Tabs(elem_id="tabs") as tabs:
+        # Keep stable tab buttons for image handoff and keyboard navigation
+        # even when browser zoom or installed extensions crowd the tab strip.
+        with gr.Tabs(elem_id="tabs", overflow_behavior="wrap") as tabs:
             tab_order = {k: i for i, k in enumerate(opts.ui_tab_order)}
             sorted_interfaces = sorted(interfaces, key=lambda x: tab_order.get(x[1], 9999))
 

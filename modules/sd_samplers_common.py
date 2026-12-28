@@ -1,7 +1,6 @@
 import inspect
 import re
 from collections import namedtuple
-from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -483,10 +482,7 @@ class Sampler:
         state.sampling_step = 0
 
         try:
-            diffusion_model = shared.sd_model.forge_objects.unet.model.diffusion_model
-            sampling_context = getattr(diffusion_model, "sampling_context", nullcontext)
-            with sampling_context():
-                return func()
+            return func()
         except RecursionError:
             print("Encountered RecursionError during sampling; try to use a smaller rho value instead")
             return state.current_latent

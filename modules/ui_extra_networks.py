@@ -736,23 +736,32 @@ def create_ui(interface: gr.Blocks, unrelated_tabs, tabname):
     ui.user_metadata_editors = []
     ui.stored_extra_pages = pages_in_preferred_order(extra_pages.copy())
     ui.tabname = tabname
+    refresh_buttons = []
 
-    related_tabs = []
+    def refresh():
+        for page in ui.stored_extra_pages:
+            page.refresh()
+        create_html()
+        return ui.pages_contents
 
     for page in ui.stored_extra_pages:
-        with gr.Tab(page.title, elem_id=f"{tabname}_{page.extra_networks_tabname}", elem_classes=["extra-page"]) as tab:
-            with gr.Column(elem_id=f"{tabname}_{page.extra_networks_tabname}_prompts", elem_classes=["extra-page-prompts"]):
+        tabname_full = f"{tabname}_{page.extra_networks_tabname}"
+        with gr.Tab(page.title, elem_id=tabname_full, elem_classes=["extra-page"]) as tab:
+            with gr.Column(elem_id=f"{tabname_full}_prompts", elem_classes=["extra-page-prompts"]):
                 pass
 
-            elem_id = f"{tabname}_{page.extra_networks_tabname}_cards_html"
-            page_elem = gr.HTML(page.create_html(tabname, empty=True), elem_id=elem_id)
+            page_elem = gr.HTML(page.create_html(tabname, empty=True), elem_id=f"{tabname_full}_cards_html")
             ui.pages.append(page_elem)
 
             editor = page.create_user_metadata_editor(ui, tabname)
             editor.create_ui()
             ui.user_metadata_editors.append(editor)
 
-            related_tabs.append(tab)
+            button_refresh = gr.Button("Refresh", elem_id=f"{tabname_full}_extra_refresh_internal", visible="hidden")
+
+        jscode = f"() => {{ extraNetworksTabSelected('{tabname}', '{tabname_full}_prompts', {str(page.allow_prompt).lower()}, {str(page.allow_negative_prompt).lower()}, '{tabname_full}'); }}"
+        tab.select(fn=None, _js=jscode, show_progress=False)
+        refresh_buttons.append((tabname_full, button_refresh))
 
     ui.button_save_preview = gr.Button("Save preview", elem_id=f"{tabname}_save_preview", visible=False)
     ui.preview_target_filename = gr.Textbox("Preview save filename", elem_id=f"{tabname}_preview_filename", visible=False)
@@ -760,18 +769,8 @@ def create_ui(interface: gr.Blocks, unrelated_tabs, tabname):
     for tab in unrelated_tabs:
         tab.select(fn=None, _js=f"function(){{extraNetworksUnrelatedTabSelected('{tabname}');}}", show_progress=False)
 
-    for page, tab in zip(ui.stored_extra_pages, related_tabs):
-        jscode = "function(){{" f"extraNetworksTabSelected('{tabname}', '{tabname}_{page.extra_networks_tabname}_prompts', {str(page.allow_prompt).lower()}, {str(page.allow_negative_prompt).lower()}, '{tabname}_{page.extra_networks_tabname}');" f"applyExtraNetworkFilter('{tabname}_{page.extra_networks_tabname}');" "}}"
-        tab.select(fn=None, _js=jscode, show_progress=False)
-
-        def refresh():
-            for pg in ui.stored_extra_pages:
-                pg.refresh()
-            create_html()
-            return ui.pages_contents
-
-        button_refresh = gr.Button("Refresh", elem_id=f"{tabname}_{page.extra_networks_tabname}_extra_refresh_internal", visible=False)
-        button_refresh.click(fn=refresh, outputs=ui.pages).then(fn=lambda: None, _js="function(){ " + f"applyExtraNetworkFilter('{tabname}_{page.extra_networks_tabname}');" + " }").then(fn=lambda: None, _js="setupAllResizeHandles")
+    for tabname_full, button in refresh_buttons:
+        button.click(fn=refresh, outputs=ui.pages).then(fn=None, _js=f"() => {{ applyExtraNetworkFilter('{tabname_full}'); applyExtraNetworkSort('{tabname_full}'); setupAllResizeHandles(); }}")
 
     def create_html():
         ui.pages_contents = [pg.create_html(ui.tabname) for pg in ui.stored_extra_pages]

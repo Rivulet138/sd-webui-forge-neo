@@ -49,6 +49,20 @@ module_list: OrderedDict[str, os.PathLike] = OrderedDict()
 module_map: OrderedDict[str, str] = OrderedDict()
 
 
+def checkpoint_choice(name, choices):
+    info = sd_models.get_closet_checkpoint_match(name)
+    if info is None:
+        return None
+    value = info.short_title if shared.opts.sd_checkpoint_dropdown_use_short else info.name
+    return value if value in choices else None
+
+
+def preset_checkpoint_choice(preset_name):
+    choices, _ = model_choices()
+    models = shared.opts.forge_preset_models.get(preset_name, {})
+    return checkpoint_choice(models.get("checkpoint"), choices) or checkpoint_choice(shared.opts.sd_model_checkpoint, choices)
+
+
 def make_checkpoint_manager_ui():
     global ui_forge_preset, ui_checkpoint, ui_vae, ui_forge_unet_dtype, _event_refresh, _event_load
     global DEFAULTS, ALL_PRESETS
@@ -69,12 +83,7 @@ def make_checkpoint_manager_ui():
     ui_forge_preset = gr.Dropdown(label="UI Preset", value=selected, choices=choices, elem_id="forge_ui_preset")
 
     checkpoint_choices, module_choices = refresh_models()
-    checkpoint_info = sd_models.get_closet_checkpoint_match(shared.opts.sd_model_checkpoint)
-    checkpoint_value = None
-    if checkpoint_info is not None:
-        checkpoint_value = checkpoint_info.short_title if shared.opts.sd_checkpoint_dropdown_use_short else checkpoint_info.name
-        if checkpoint_value not in checkpoint_choices:
-            checkpoint_value = None
+    checkpoint_value = checkpoint_choice(shared.opts.sd_model_checkpoint, checkpoint_choices)
 
     ui_checkpoint = gr.Dropdown(label="Checkpoint", value=checkpoint_value, choices=checkpoint_choices, elem_id="setting_sd_model_checkpoint", elem_classes=["model_selection"])
 
@@ -346,14 +355,14 @@ def _parse_cfg2(preset: Preset):
 
 def on_preset_change(preset_name: str):
     assert preset_name is not None
-    shared.opts.set("forge_preset", preset_name)
-    shared.opts.save(shared.config_filename)
+    if shared.opts.set("forge_preset", preset_name):
+        shared.opts.save(shared.config_filename)
 
     preset: Preset = ALL_PRESETS[preset_name]
     default: Preset = DEFAULTS.get(preset.arch, preset)
 
     models: dict[str, str | list[str]] = shared.opts.forge_preset_models.get(preset.name, {})
-    checkpoint = models.get("checkpoint", shared.opts.sd_model_checkpoint)
+    checkpoint = preset_checkpoint_choice(preset.name)
     modules = models.get("modules", [])
     dtype = models.get("dtype", "Automatic")
 

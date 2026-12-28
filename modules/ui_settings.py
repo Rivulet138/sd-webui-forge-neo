@@ -1,11 +1,20 @@
 import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 
 import gradio as gr
 import gradio.blocks as grb
 
-from modules import script_callbacks, scripts, sd_models, shared, shared_items, sysinfo, timer, ui_common
+from modules import (
+    script_callbacks,
+    scripts,
+    sd_models,
+    shared,
+    shared_items,
+    sysinfo,
+    timer,
+    ui_common,
+)
 from modules.call_queue import wrap_gradio_call_no_job
 from modules.options import options_section
 from modules.shared import opts
@@ -37,11 +46,11 @@ def create_setting_component(key, is_quicksettings=False):
 
     if info.component is not None:
         comp = info.component
-    elif t == str:
+    elif t is str:
         comp = gr.Textbox
-    elif t == int:
+    elif t is int:
         comp = gr.Number
-    elif t == bool:
+    elif t is bool:
         comp = gr.Checkbox
     else:
         raise Exception(f"bad options item type: {t} for key {key}")
@@ -86,9 +95,6 @@ class UiSettings:
     quicksettings_list = None
     quicksettings_names = None
     text_settings = None
-    show_all_pages = None
-    show_one_page = None
-    search_input = None
 
     def run_settings(self, *args):
         changed = []
@@ -153,82 +159,71 @@ class UiSettings:
 
             self.result = gr.HTML(elem_id="settings_result")
 
+            with gr.Row(elem_id="settings_navigation"):
+                gr.Textbox(value="", elem_id="settings_search", max_lines=1, placeholder="Search settings", show_label=False, container=False)
+                gr.Button(value="Browse All Settings", elem_id="settings_show_all_pages", scale=0)
+
             self.quicksettings_names = opts.quicksettings_list
             self.quicksettings_names = {x: i for i, x in enumerate(self.quicksettings_names) if x != "quicksettings"}
 
             self.quicksettings_list = []
 
-            previous_section = None
-            current_tab = None
-            current_row = None
-            with gr.Tabs(elem_id="settings"):
-                for i, (k, item) in enumerate(opts.data_labels.items()):
-                    section_must_be_skipped = item.section[0] is None
+            sections = dict.fromkeys(item.section for item in opts.data_labels.values() if item.section[0] is not None)
+            with gr.Column(elem_id="settings"):
+                with gr.Tabs(overflow_behavior="wrap", elem_id="settings_tabs"):
+                    for elem_id, text in sections:
+                        gr.TabItem(label=text, id=elem_id, elem_id=f"settings_{elem_id}", elem_classes=["settings-navigation-tab"])
 
-                    if previous_section != item.section and not section_must_be_skipped:
-                        elem_id, text = item.section
+                    with gr.TabItem("Defaults", id="defaults", elem_id="settings_tab_defaults"):
+                        loadsave.create_ui()
 
-                        if current_tab is not None:
-                            current_row.__exit__()
-                            current_tab.__exit__()
+                    with gr.TabItem("Sysinfo", id="sysinfo", elem_id="settings_tab_sysinfo"):
+                        gr.HTML('<a href="./internal/sysinfo-download" class="sysinfo_big_link" download>Download system info</a><br /><a href="./internal/sysinfo" target="_blank">(or open as text in a new page)</a>', elem_id="sysinfo_download")
 
-                        gr.Group()
-                        current_tab = gr.TabItem(elem_id=f"settings_{elem_id}", label=text)
-                        current_tab.__enter__()
-                        current_row = gr.Column(elem_id=f"column_settings_{elem_id}", variant="compact")
-                        current_row.__enter__()
+                        with gr.Row():
+                            with gr.Column(scale=1):
+                                sysinfo_check_file = gr.File(label="Check system info for validity", type="binary")
+                            with gr.Column(scale=1):
+                                sysinfo_check_output = gr.HTML("", elem_id="sysinfo_validity")
+                            with gr.Column(scale=100):
+                                pass
 
-                        previous_section = item.section
+                    with gr.TabItem("Actions", id="actions", elem_id="settings_tab_actions"):
+                        request_notifications = gr.Button(value="Request browser notifications", elem_id="request_notifications")
+                        download_localization = gr.Button(value="Download localization template", elem_id="download_localization")
+                        reload_script_bodies = gr.Button(value="Reload custom script bodies (No ui updates, No restart)", variant="secondary", elem_id="settings_reload_script_bodies")
+                        with gr.Row():
+                            unload_sd_model = gr.Button(value="Unload All Models", tooltip="Clear all models from RAM and VRAM", elem_id="sett_unload_sd_model")
+                            list_loaded_model = gr.Button(value="List Loaded Models", tooltip="Print out all models currently loaded", elem_id="sett_list_loaded_model")
+                        with gr.Row():
+                            calculate_all_checkpoint_hash = gr.Button(value="Calculate hash for all checkpoint", elem_id="calculate_all_checkpoint_hash")
+                            calculate_all_checkpoint_hash_threads = gr.Number(value=1, label="Number of parallel calculations", elem_id="calculate_all_checkpoint_hash_threads", precision=0, minimum=1)
 
-                    if k in self.quicksettings_names and not shared.cmd_opts.freeze_settings:
-                        self.quicksettings_list.append((i, k, item))
-                        self.components.append(dummy_component)
-                    elif section_must_be_skipped:
-                        self.components.append(dummy_component)
-                    else:
-                        component = create_setting_component(k)
-                        self.component_dict[k] = component
-                        self.components.append(component)
+                    with gr.TabItem("Licenses", id="licenses", elem_id="settings_tab_licenses") as license_tab:
+                        gr.HTML(shared.html("licenses.html"), elem_id="licenses")
 
-                if current_tab is not None:
-                    current_row.__exit__()
-                    current_tab.__exit__()
+                with gr.Column(elem_id="settings_panels"), ExitStack() as settings_sections:
+                    previous_section = None
+                    for i, (k, item) in enumerate(opts.data_labels.items()):
+                        section_must_be_skipped = item.section[0] is None
 
-                with gr.TabItem("Defaults", id="defaults", elem_id="settings_tab_defaults"):
-                    loadsave.create_ui()
+                        if not section_must_be_skipped and previous_section != item.section:
+                            settings_sections.close()
+                            elem_id = item.section[0]
+                            settings_sections.enter_context(gr.Column(
+                                elem_id=f"column_settings_{elem_id}", variant="compact", elem_classes=["settings-section"],
+                            ))
+                            previous_section = item.section
 
-                with gr.TabItem("Sysinfo", id="sysinfo", elem_id="settings_tab_sysinfo"):
-                    gr.HTML('<a href="./internal/sysinfo-download" class="sysinfo_big_link" download>Download system info</a><br /><a href="./internal/sysinfo" target="_blank">(or open as text in a new page)</a>', elem_id="sysinfo_download")
-
-                    with gr.Row():
-                        with gr.Column(scale=1):
-                            sysinfo_check_file = gr.File(label="Check system info for validity", type="binary")
-                        with gr.Column(scale=1):
-                            sysinfo_check_output = gr.HTML("", elem_id="sysinfo_validity")
-                        with gr.Column(scale=100):
-                            pass
-
-                with gr.TabItem("Actions", id="actions", elem_id="settings_tab_actions"):
-                    request_notifications = gr.Button(value="Request browser notifications", elem_id="request_notifications")
-                    download_localization = gr.Button(value="Download localization template", elem_id="download_localization")
-                    reload_script_bodies = gr.Button(value="Reload custom script bodies (No ui updates, No restart)", variant="secondary", elem_id="settings_reload_script_bodies")
-                    with gr.Row():
-                        unload_sd_model = gr.Button(value="Unload All Models", tooltip="Clear all models from RAM and VRAM", elem_id="sett_unload_sd_model")
-                        list_loaded_model = gr.Button(value="List Loaded Models", tooltip="Print out all models currently loaded", elem_id="sett_list_loaded_model")
-                    with gr.Row():
-                        calculate_all_checkpoint_hash = gr.Button(value="Calculate hash for all checkpoint", elem_id="calculate_all_checkpoint_hash")
-                        calculate_all_checkpoint_hash_threads = gr.Number(value=1, label="Number of parallel calculations", elem_id="calculate_all_checkpoint_hash_threads", precision=0, minimum=1)
-
-                with gr.TabItem("Licenses", id="licenses", elem_id="settings_tab_licenses") as license_tab:
-                    gr.HTML(shared.html("licenses.html"), elem_id="licenses")
-
-                self.show_all_pages = gr.Button(value="Show All Pages", elem_id="settings_show_all_pages")
-                self.show_one_page = gr.Button(value="Show Single Page", elem_id="settings_show_one_page", visible=False)
-                self.show_one_page.click(lambda: None)
-
-                self.search_input = gr.Textbox(value="", elem_id="settings_search", max_lines=1, placeholder="Search...", show_label=False)
-
-                self.text_settings = gr.Textbox(elem_id="settings_json", value=lambda: opts.dumpjson(), visible=False)
+                        if k in self.quicksettings_names and not shared.cmd_opts.freeze_settings:
+                            self.quicksettings_list.append((i, k, item))
+                            self.components.append(dummy_component)
+                        elif section_must_be_skipped:
+                            self.components.append(dummy_component)
+                        else:
+                            component = create_setting_component(k)
+                            self.component_dict[k] = component
+                            self.components.append(component)
 
             def call_func_and_return_text(func, text):
                 def handler():
@@ -317,6 +312,9 @@ class UiSettings:
         return quicksettings
 
     def add_functionality(self, demo):
+        # The browser needs these options before the lazy Settings tab is mounted.
+        self.text_settings = gr.Textbox(elem_id="settings_json", value=lambda: opts.dumpjson(), visible="hidden", lines=2)
+
         self.submit.click(
             fn=wrap_gradio_call_no_job(lambda *args: self.run_settings(*args), extra_outputs=[gr.skip()]),
             inputs=self.components,
@@ -386,4 +384,5 @@ class UiSettings:
             inputs=[],
             outputs=[self.component_dict[k] for k in component_keys],
             queue=False,
+            api_visibility="undocumented",
         )

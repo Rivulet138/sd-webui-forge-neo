@@ -18,17 +18,11 @@
 
         const currentlyMobile = isMobile(app);
 
+        // Let Gradio retain ownership of the Generate row across resizes
+        // and lazy tab mounts.
         for (const tab of ["txt2img", "img2img"]) {
-            const button = app.getElementById(tab + "_generate_box");
             const results = app.getElementById(tab + "_results");
-            const actions = app.getElementById(tab + "_actions_column");
-            if (!button || !results || !actions) continue;
-
-            const target = currentlyMobile ? results : actions;
-            if (button.parentElement !== target) {
-                target.insertBefore(button, target.firstElementChild);
-            }
-            results.classList.toggle("mobile", currentlyMobile);
+            results?.classList.toggle("mobile", currentlyMobile);
         }
     }
 

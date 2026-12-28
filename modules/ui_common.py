@@ -16,16 +16,20 @@ folder_symbol = "\U0001f4c2"  # 📂
 refresh_symbol = "\U0001f504"  # 🔄
 
 
-def update_generation_info(generation_info, html_info, img_index):
+def update_generation_info(generation_info, img_index):
+    if type(img_index) is not int or img_index < 0:
+        return gr.skip()
+
     try:
-        generation_info = json.loads(generation_info)
-        if img_index < 0 or img_index >= len(generation_info["infotexts"]):
-            return html_info, gr.skip()
-        return plaintext_to_html(generation_info["infotexts"][img_index]), gr.skip()
-    except Exception:
-        pass
-    # if the json parse or anything else fails, just return the old html_info
-    return html_info, gr.skip()
+        infotexts = json.loads(generation_info)["infotexts"]
+    except (TypeError, ValueError, KeyError):
+        return gr.skip()
+
+    if isinstance(infotexts, list) and img_index < len(infotexts):
+        text = infotexts[img_index]
+        if text is None or isinstance(text, str):
+            return plaintext_to_html(text or "")
+    return gr.skip()
 
 
 def plaintext_to_html(text, classname=None):
@@ -61,6 +65,9 @@ def update_logfile(logfile_path, fields):
 
 
 def save_files(js_data, images, do_make_zip, index):
+    if not images:
+        return gr.skip(), gr.skip()
+
     filenames = []
     fullfns = []
     parsed_infotexts = []
@@ -80,7 +87,7 @@ def save_files(js_data, images, do_make_zip, index):
     extension: str = shared.opts.samples_format
     start_index = 0
 
-    if index > -1 and shared.opts.save_selected_only and (index >= data["index_of_first_image"]):  # ensures we are looking at a specific non-grid picture, and we have save_selected_only
+    if shared.opts.save_selected_only and index is not None and data["index_of_first_image"] <= index < len(images):
         images = [images[index]]
         start_index = index
 
@@ -118,30 +125,28 @@ def save_files(js_data, images, do_make_zip, index):
             is_grid = image_index < p.index_of_first_image
             p.batch_index = image_index - 1
 
-            try:
-                parameters = parameters_copypaste.parse_generation_parameters(data["infotexts"][image_index], [])
-            except IndexError:
-                fullfn, _ = modules.images.save_image(image, path, "", seed=None, prompt=None, extension=extension, info=None, grid=is_grid, p=p, save_to_dirs=save_to_dirs)
-                filename = os.path.relpath(fullfn, path)
-                return gr.update(value=[fullfn], visible=True), plaintext_to_html(f"Saved: {filename}")
-
-            parsed_infotexts.append(parameters)
-            fullfn, txt_fullfn = modules.images.save_image(image, path, "", seed=parameters["Seed"], prompt=parameters["Prompt"], extension=extension, info=p.infotexts[image_index], grid=is_grid, p=p, save_to_dirs=save_to_dirs)
+            infotext = p.infotexts[image_index] if image_index < len(p.infotexts) else None
+            parameters = parameters_copypaste.parse_generation_parameters(infotext, []) if infotext else {}
+            fullfn, txt_fullfn = modules.images.save_image(image, path, "", seed=parameters.get("Seed"), prompt=parameters.get("Prompt"), extension=extension, info=infotext, grid=is_grid, p=p, save_to_dirs=save_to_dirs)
 
             filename = os.path.relpath(fullfn, path)
+            if parameters:
+                parsed_infotexts.append((parameters, filename))
             filenames.append(filename)
             fullfns.append(fullfn)
             if txt_fullfn:
                 filenames.append(os.path.basename(txt_fullfn))
                 fullfns.append(txt_fullfn)
 
-        if file:
-            writer.writerow([parsed_infotexts[0]["Prompt"], parsed_infotexts[0]["Seed"], data["width"], data["height"], data["sampler_name"], data["cfg_scale"], data["steps"], filenames[0], parsed_infotexts[0]["Negative prompt"], data["sd_model_name"], data["sd_model_hash"]])
+        if file and parsed_infotexts:
+            parameters, filename = parsed_infotexts[0]
+            writer.writerow([parameters.get("Prompt"), parameters.get("Seed"), data["width"], data["height"], data["sampler_name"], data["cfg_scale"], data["steps"], filename, parameters.get("Negative prompt"), data["sd_model_name"], data["sd_model_hash"]])
 
     # Make Zip
     if do_make_zip:
-        p.all_seeds = [parameters["Seed"] for parameters in parsed_infotexts]
-        namegen = modules.images.FilenameGenerator(p, parsed_infotexts[0]["Seed"], parsed_infotexts[0]["Prompt"], image, True)
+        parameters = parsed_infotexts[0][0] if parsed_infotexts else {}
+        p.all_seeds = [params["Seed"] for params, _ in parsed_infotexts if "Seed" in params] or [data.get("seed")]
+        namegen = modules.images.FilenameGenerator(p, parameters.get("Seed"), parameters.get("Prompt"), image, True)
         zip_filename = namegen.apply(shared.opts.grid_zip_filename_pattern or "[datetime]_[[model_name]]_[seed]-[seed_last]")
         zip_filepath = os.path.join(path, f"{zip_filename}.zip")
 
@@ -165,21 +170,24 @@ class OutputPanel:
     html_log: gr.HTML = None
     button_upscale: gr.Button = None
 
+    def generation_outputs(self):
+        return [self.gallery, self.player, self.generation_info, self.infotext, self.html_log]
+
 
 def create_output_panel(tabname, outdir, toprow=None):
     res = OutputPanel()
+    gallery_index_js = f"selected_gallery_index_id('{tabname}_gallery_container')"
 
     def open_folder(f, images=None, index=None):
         if shared.cmd_opts.hide_ui_dir_config:
             return
 
-        try:
-            if "Sub" in shared.opts.open_dir_button_choice:
-                image_dir = os.path.split(images[index]["name"].rsplit("?", 1)[0])[0]
+        if images and index is not None and 0 <= index < len(images) and "Sub" in shared.opts.open_dir_button_choice:
+            filename = getattr(images[index][0], "filename", None)
+            if filename:
+                image_dir = os.path.dirname(filename)
                 if "temp" in shared.opts.open_dir_button_choice or not ui_tempdir.is_gradio_temp_path(image_dir):
                     f = image_dir
-        except Exception:
-            pass
 
         util.open_folder(f)
 
@@ -189,8 +197,14 @@ def create_output_panel(tabname, outdir, toprow=None):
 
         with gr.Column(variant="panel", elem_id=f"{tabname}_results_panel"):
             with gr.Group(elem_id=f"{tabname}_gallery_container"):
-                res.gallery = gr.Gallery(label="Output", show_label=False, elem_id=f"{tabname}_gallery", columns=4, preview=True, height=shared.opts.gallery_height or None, interactive=False, type="pil", object_fit="contain")
-                res.player = gr.Video(label="Output", show_label=False, elem_id=f"{tabname}_player", height=shared.opts.gallery_height or None, interactive=False, autoplay=shared.opts.video_player_auto, loop=shared.opts.video_player_loop, include_audio=False, show_download_button=False, show_share_button=False, visible=False)
+                gallery_height = shared.opts.gallery_height or None
+                res.gallery = gr.Gallery(
+                    label="Output", show_label=False, elem_id=f"{tabname}_gallery", elem_classes="forge-output-gallery",
+                    columns=4, fit_columns=False, preview=True, selected_index=0,
+                    height=gallery_height or "var(--forge-gallery-height)", interactive=False,
+                    type="pil", object_fit="contain", buttons=["share", "download"],
+                )
+                res.player = gr.Video(label="Output", show_label=False, elem_id=f"{tabname}_player", height=gallery_height, interactive=False, autoplay=shared.opts.video_player_auto, loop=shared.opts.video_player_loop, include_audio=False, buttons=[], visible=False)
 
             with gr.Row(elem_id=f"image_buttons_{tabname}", elem_classes="image-buttons"):
                 open_folder_button = ToolButton(folder_symbol, elem_id=f"{tabname}_open_folder", visible=not shared.cmd_opts.hide_ui_dir_config, tooltip="Open images output directory.")
@@ -204,13 +218,15 @@ def create_output_panel(tabname, outdir, toprow=None):
                     "inpaint": ToolButton("🎨️", elem_id=f"{tabname}_send_to_inpaint", tooltip="Send image and generation parameters to img2img inpaint tab."),
                     "extras": ToolButton("📐", elem_id=f"{tabname}_send_to_extras", tooltip="Send image and generation parameters to extras tab."),
                 }
+                if "PNG Info" not in shared.opts.hidden_tabs:
+                    buttons["pnginfo"] = ToolButton("ℹ️", elem_id=f"{tabname}_send_to_pnginfo", tooltip="Send the selected image to PNG Info.")
 
                 if tabname == "txt2img":
                     res.button_upscale = ToolButton("✨", elem_id=f"{tabname}_upscale", tooltip="Create an upscaled version of the current image using hires fix settings.")
 
             open_folder_button.click(
                 fn=lambda images, index: open_folder(shared.opts.outdir_samples or outdir, images, index),
-                _js="(y, w) => [y, selected_gallery_index()]",
+                js=f"(gallery) => [gallery, {gallery_index_js}]",
                 inputs=[
                     res.gallery,
                     open_folder_button,  # placeholder for index
@@ -227,18 +243,23 @@ def create_output_panel(tabname, outdir, toprow=None):
 
                     res.generation_info = gr.Textbox(visible=False, elem_id=f"generation_info_{tabname}")
                     if tabname == "txt2img" or tabname == "img2img":
-                        generation_info_button = gr.Button(visible=False, elem_id=f"{tabname}_generation_info_button")
-                        generation_info_button.click(
+                        gallery_index = gr.Number(visible=False)
+                        # Gradio includes the image's FileData in native select events.
+                        # Chain a separate request with just the infotext data and index.
+                        res.gallery.select(fn=None, js="() => []", queue=False).then(
                             fn=update_generation_info,
-                            _js="function(x, y, z){ return [x, y, selected_gallery_index()] }",
-                            inputs=[res.generation_info, res.infotext, res.infotext],
-                            outputs=[res.infotext, res.infotext],
-                            show_progress=False,
+                            # Wait for the Gallery to render the new selection.
+                            js=f"async (info) => {{ await new Promise(requestAnimationFrame); return [info, {gallery_index_js}]; }}",
+                            inputs=[res.generation_info, gallery_index],
+                            outputs=[res.infotext],
+                            show_progress="hidden",
+                            queue=False,
+                            trigger_mode="always_last",
                         )
 
                     save.click(
                         fn=call_queue.wrap_gradio_call_no_job(save_files),
-                        _js="(x, y, z, w) => [x, y, false, selected_gallery_index()]",
+                        js=f"(info, gallery) => [info, gallery, false, {gallery_index_js}]",
                         inputs=[
                             res.generation_info,
                             res.gallery,
@@ -254,7 +275,7 @@ def create_output_panel(tabname, outdir, toprow=None):
 
                     save_zip.click(
                         fn=call_queue.wrap_gradio_call_no_job(save_files),
-                        _js="(x, y, z, w) => [x, y, true, selected_gallery_index()]",
+                        js=f"(info, gallery) => [info, gallery, true, {gallery_index_js}]",
                         inputs=[
                             res.generation_info,
                             res.gallery,

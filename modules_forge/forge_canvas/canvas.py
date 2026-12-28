@@ -34,6 +34,7 @@ import base64
 import html
 import json
 import os
+import urllib.parse
 import uuid
 from functools import wraps
 from io import BytesIO
@@ -43,7 +44,6 @@ import numpy as np
 from PIL import Image
 
 from modules.shared import opts
-from modules.ui_gradio_extensions import webpath
 
 DEBUG_MODE = False
 canvas_js_root_path = os.path.dirname(__file__)
@@ -51,12 +51,14 @@ canvas_js_root_path = os.path.dirname(__file__)
 
 def web_js(file_name):
     full_path = os.path.join(canvas_js_root_path, file_name)
-    return f'<script src="{webpath(full_path)}"></script>\n'
+    path = urllib.parse.quote(full_path.replace("\\", "/"), safe="/:")
+    return f'<script src="./gradio_api/file={path}?{os.path.getmtime(full_path)}"></script>\n'
 
 
 def web_css(file_name):
     full_path = os.path.join(canvas_js_root_path, file_name)
-    return f'<link rel="stylesheet" href="{webpath(full_path)}">\n'
+    path = urllib.parse.quote(full_path.replace("\\", "/"), safe="/:")
+    return f'<link rel="stylesheet" href="./gradio_api/file={path}?{os.path.getmtime(full_path)}">\n'
 
 
 canvas_html = open(os.path.join(canvas_js_root_path, "canvas.html"), encoding="utf-8").read()

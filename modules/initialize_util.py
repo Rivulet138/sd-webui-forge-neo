@@ -4,13 +4,13 @@ import os
 import re
 import signal
 import sys
-from functools import cached_property
+from functools import cache
 from hashlib import sha256
 from pathlib import Path
 
 import starlette
-from starlette.datastructures import Headers
-from starlette.responses import Response
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import JSONResponse, Response
 
 from modules.timer import startup_timer
 
@@ -200,6 +200,50 @@ def configure_opts_onchange():
     startup_timer.record("opts onchange")
 
 
+class GradioUIRevisionMiddleware:
+    """Keep events from a previous Blocks instance out of the current UI."""
+
+    def __init__(self, app, revision: str):
+        self.app = app
+        self.revision = revision
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope["path"].rstrip("/")
+            root = scope.get("root_path", "").rstrip("/")
+            if root and path.startswith(root + "/"):
+                path = path[len(root):]
+
+            if scope["method"] == "GET" and path == "/config":
+                async def send_config(message):
+                    if message["type"] == "http.response.start":
+                        MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+                    await send(message)
+
+                await self.app(scope, receive, send_config)
+                return
+
+            if scope["method"] == "POST" and (
+                path in {"/gradio_api/queue/join", "/gradio_api/cancel", "/gradio_api/component_server"}
+                or path.startswith(("/gradio_api/run/", "/gradio_api/api/"))
+            ):
+                headers = Headers(scope=scope)
+                page_revision = headers.get("x-forge-ui-revision")
+                # Browser pages rendered before this guard had no revision header.
+                # Leave non-browser Gradio clients and named /call APIs unchanged.
+                expect_revision = page_revision is not None or headers.get("sec-fetch-site") == "same-origin"
+                if expect_revision and page_revision != self.revision:
+                    response = JSONResponse(
+                        {"error": "Forge UI has changed. Reload this page and try again."},
+                        status_code=409,
+                        headers={"X-Forge-UI-Stale": "1", "Cache-Control": "no-store"},
+                    )
+                    await response(scope, receive, send)
+                    return
+
+        await self.app(scope, receive, send)
+
+
 class GradioLayoutIndexMiddleware:
     """Index component nodes and their attached events in Gradio 6.34."""
 
@@ -270,27 +314,46 @@ function Z(root, id) {
     def __init__(self, app):
         self.app = app
 
-    @cached_property
-    def _patched(self) -> tuple[bytes, str] | None:
+    @classmethod
+    @cache
+    def _load_patched_bundle(cls) -> tuple[bytes, str] | None:
         import gradio
 
-        path = Path(gradio.__file__).parent / "templates" / "frontend" / "assets" / self._BUNDLE
+        path = Path(gradio.__file__).parent / "templates" / "frontend" / "assets" / cls._BUNDLE
         try:
             content = path.read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             return None
 
-        if not all(content.count(old) == 1 for old, _ in self._PATCHES):
-            logging.debug("[Forge] Gradio layout index patch skipped for %s (bundle mismatch)", self._BUNDLE)
+        if not all(content.count(old) == 1 for old, _ in cls._PATCHES):
+            logging.warning("Gradio layout optimization was not applied: unexpected %s", cls._BUNDLE)
             return None
 
-        for old, new in self._PATCHES:
+        for old, new in cls._PATCHES:
             content = content.replace(old, new, 1)
 
         payload = content.encode("utf-8")
         etag = f'"{sha256(payload).hexdigest()[:32]}"'
-        logging.debug("[Forge] Applied Gradio layout index patch to %s", self._BUNDLE)
+        logging.debug("[Forge] Applied Gradio layout index patch to %s", cls._BUNDLE)
         return payload, etag
+
+    @property
+    def _patched(self):
+        return self._load_patched_bundle()
+
+    @classmethod
+    def add_versioned_import(cls, html: bytes) -> bytes:
+        entry = b'<script type="module" crossorigin src="./assets/index-'
+        if entry not in html or (patched := cls._load_patched_bundle()) is None:
+            return html
+
+        # The installed bundle name hasn't changed, so an old browser cache may
+        # still contain the much slower, unpatched module. Map every import of it.
+        asset = f".{cls._ASSET_PATH}"
+        revision = patched[1].strip('"')
+        mapping = json.dumps({"imports": {asset: f"{asset}?forge={revision}"}})
+        tag = f'<script type="importmap">{mapping}</script>'.encode("ascii")
+        return html.replace(entry, tag + entry, 1)
 
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
@@ -311,7 +374,7 @@ function Z(root, id) {
 def setup_middleware(app):
     from starlette.middleware.gzip import GZipMiddleware
 
-    app.user_middleware.insert(0, starlette.middleware.Middleware(GZipMiddleware, minimum_size=1000))
+    app.user_middleware.insert(0, starlette.middleware.Middleware(GZipMiddleware, minimum_size=1000, compresslevel=4))
     configure_cors_middleware(app)
     if app.middleware_stack is not None:
         app.middleware_stack = app.build_middleware_stack()

@@ -111,53 +111,27 @@ def prune_unknown_layout_blocks(config):
         event_target_ids.add(layout_root.get("id"))
         prune(layout_root)
 
+    # Dependencies are serialized separately from the layout.  When an extension leaves behind
+    # an event for a component that was created in a temporary Blocks root, the stale component id
+    # can still be present in targets, inputs, or outputs.  Gradio's frontend looks these ids up
+    # while wiring events, so discard only the invalid references and keep the remaining events
+    # usable.
     dependencies = config.get("dependencies")
-    dropped_events = []
     if isinstance(dependencies, list):
-        candidates = []
         for dependency in dependencies:
             targets = dependency.get("targets")
             if isinstance(targets, list):
                 dependency["targets"] = [
                     target for target in targets
-                    if isinstance(target, (list, tuple)) and target and target[0] in event_target_ids
+                    if isinstance(target, (list, tuple))
+                    and target
+                    and target[0] in event_target_ids
                 ]
-                if targets and not dependency["targets"]:
-                    dropped_events.append(dependency.get("id", "<unknown>"))
-                    continue
 
-            component_ids = [value for field in ("inputs", "outputs") for value in (dependency.get(field) or [])]
-            if any(value not in known_ids for value in component_ids):
-                dropped_events.append(dependency.get("id", "<unknown>"))
-                continue
-            candidates.append(dependency)
-
-        dropped_set = set(dropped_events)
-        changed = True
-        while changed:
-            changed = False
-            valid_ids = {dependency.get("id") for dependency in candidates if dependency.get("id") not in dropped_set}
-            for dependency in candidates:
-                event_id = dependency.get("id")
-                trigger_after = dependency.get("trigger_after")
-                if event_id not in dropped_set and trigger_after not in (None, *valid_ids):
-                    dropped_set.add(event_id)
-                    dropped_events.append(event_id)
-                    changed = True
-
-        valid_ids = {dependency.get("id") for dependency in candidates if dependency.get("id") not in dropped_set}
-        for dependency in candidates:
-            if dependency.get("id") in dropped_set:
-                continue
-            cancels = dependency.get("cancels")
-            if isinstance(cancels, list):
-                dependency["cancels"] = [event_id for event_id in cancels if event_id in valid_ids]
-        config["dependencies"] = [dependency for dependency in candidates if dependency.get("id") not in dropped_set]
-
-    if dropped_events:
-        warnings.warn(
-            f"removed {len(dropped_events)} events with missing components or dependencies: {dropped_events[:10]}"
-        )
+            for field in ("inputs", "outputs"):
+                values = dependency.get(field)
+                if isinstance(values, list):
+                    dependency[field] = [value for value in values if value in known_ids]
 
     if dropped_ids:
         warnings.warn(
@@ -226,12 +200,14 @@ def repair(grclass):
     if not getattr(grclass, "EVENTS", None):
         return
 
-    @wraps(grclass.__init__)
-    def __repaired_init__(self, *args, tooltip=None, source=None, original=grclass.__init__, **kwargs):
+    original = grclass.__init__
+    allowed_kwargs = inspect.signature(original).parameters
+
+    @wraps(original)
+    def __repaired_init__(self, *args, tooltip=None, source=None, **kwargs):
         if source:
             kwargs["sources"] = [source]
 
-        allowed_kwargs = inspect.signature(original).parameters
         fixed_kwargs = {}
         for k, v in kwargs.items():
             if k in allowed_kwargs:

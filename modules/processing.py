@@ -27,28 +27,9 @@ from backend import args, memory_management
 from backend.logging import setup_logger
 from backend.modules.k_prediction import rescale_zero_terminal_snr_sigmas
 from backend.utils import hash_tensor
-from modules import (
-    devices,
-    errors,
-    extra_networks,
-    images,
-    infotext_utils,
-    masking,
-    profiling,
-    prompt_parser,
-    rng,
-    scripts,
-    sd_samplers,
-    sd_samplers_common,
-    sd_unet,
-    sd_vae_approx,
-)
+from modules import devices, errors, extra_networks, images, infotext_utils, masking, profiling, prompt_parser, rng, scripts, sd_samplers, sd_samplers_common, sd_unet, sd_vae_approx
 from modules.sd_models import apply_token_merging, forge_model_reload
-from modules.sd_samplers_common import (
-    approximation_indexes,
-    decode_first_stage,
-    images_tensor_to_samples,
-)
+from modules.sd_samplers_common import approximation_indexes, decode_first_stage, images_tensor_to_samples
 from modules.shared import cmd_opts, opts, state
 from modules.sysinfo import set_config
 from modules.ui import sRound
@@ -263,6 +244,12 @@ class StableDiffusionProcessing:
 
     def __post_init__(self):
         assert self.sampler_index is None
+
+        # Gradio 6 can submit null for an untouched textbox.
+        if self.prompt is None:
+            self.prompt = ""
+        if self.negative_prompt is None:
+            self.negative_prompt = ""
 
         self.comments = {}
 
@@ -831,7 +818,7 @@ def process_images(p: StableDiffusionProcessing) -> Processed:
         set_config(p.override_settings, is_api=True, run_callbacks=False, save_config=False, disable_log=hasattr(p, "is_xyz_pass"))
 
         # load/reload model and manage prompt cache as needed
-        if getattr(p, "txt2img_upscale", False):
+        if getattr(p, "txt2img_upscale", False) and not (getattr(p, "hr_checkpoint_name", None) is None or args.dynamic_args.pid):
             # avoid model load from hiresfix quickbutton, as it could be redundant
             pass
         else:
@@ -1484,7 +1471,7 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
             info = create_infotext(self, self.all_prompts, self.all_seeds, self.all_subseeds, [], iteration=self.iteration, position_in_batch=index)
             images.save_image(image, self.outpath_samples, "", seeds[index], prompts[index], opts.samples_format, info=info, p=self, suffix="-before-highres-fix")
 
-        img2img_sampler_name = self.hr_sampler_name if self.hr_sampler_name and self.hr_sampler_name != "Use same sampler" else self.sampler_name
+        img2img_sampler_name = (None if self.hr_sampler_name == "Use same sampler" else self.hr_sampler_name) or self.sampler_name
 
         self.sampler = sd_samplers.create_sampler(img2img_sampler_name, self.sd_model)
 
@@ -1595,10 +1582,10 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
         if not self.enable_hr:
             return
 
-        if self.hr_prompt == "":
+        if self.hr_prompt in (None, ""):
             self.hr_prompt = self.prompt
 
-        if self.hr_negative_prompt == "":
+        if self.hr_negative_prompt in (None, ""):
             self.hr_negative_prompt = self.negative_prompt
 
         if isinstance(self.hr_prompt, list):
@@ -1621,8 +1608,7 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
         hr_prompts = prompt_parser.SdConditioning(self.hr_prompts, width=self.hr_upscale_to_x, height=self.hr_upscale_to_y, distilled_cfg_scale=self.hr_distilled_cfg)
         hr_negative_prompts = prompt_parser.SdConditioning(self.hr_negative_prompts, width=self.hr_upscale_to_x, height=self.hr_upscale_to_y, is_negative_prompt=True, distilled_cfg_scale=self.hr_distilled_cfg)
 
-        sampler_name = self.hr_sampler_name if self.hr_sampler_name and self.hr_sampler_name != "Use same sampler" else self.sampler_name
-        sampler_config = sd_samplers.find_sampler_config(sampler_name)
+        sampler_config = sd_samplers.find_sampler_config((None if self.hr_sampler_name == "Use same sampler" else self.hr_sampler_name) or self.sampler_name)
         steps = self.hr_second_pass_steps or self.steps
         total_steps = sampler_config.total_steps(steps) if sampler_config else steps
 

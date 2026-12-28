@@ -137,10 +137,7 @@ def RangeSlider(*, minimum=0.0, maximum=1.0, step=None, value=None, label=None, 
 
 
 class InputAccordionImpl(gr.Checkbox):
-    """A gr.Accordion that can be used as an input - returns True if open, False if closed.
-
-    Actually just a hidden checkbox, but creates an accordion that follows and is followed by the state of the checkbox.
-    """
+    """A checkbox input paired with an independently collapsible settings panel."""
 
     webui_do_not_create_gradio_pyi_thank_you = True
 
@@ -160,7 +157,7 @@ class InputAccordionImpl(gr.Checkbox):
         kwargs_checkbox = {
             **kwargs,
             "elem_id": f"{self.accordion_id}-checkbox",
-            "visible": False,
+            "visible": "hidden",
         }
         super().__init__(value=value, **kwargs_checkbox)
 
@@ -177,7 +174,7 @@ class InputAccordionImpl(gr.Checkbox):
         self.accordion = gr.Accordion(**kwargs_accordion)
 
     def extra(self):
-        """Allows you to put something into the label of the accordion.
+        """Adds an info area at the top of the accordion body.
 
         Use it like this:
 

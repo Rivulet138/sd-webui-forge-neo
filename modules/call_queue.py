@@ -20,32 +20,39 @@ def wrap_queued_call(func):
     return f
 
 
-def wrap_gradio_gpu_call(func, extra_outputs=None):
+def wrap_gradio_gpu_call(func, extra_outputs=None, *, restore_result=False):
+    run = wrap_gradio_call_no_job(func, extra_outputs=extra_outputs, add_stats=True)
+
     @wraps(func)
     def f(*args, **kwargs):
 
         # if the first argument is a string that says "task(...)", it is treated as a job id
-        if args and type(args[0]) == str and args[0].startswith("task(") and args[0].endswith(")"):
+        if args and isinstance(args[0], str) and args[0].startswith("task(") and args[0].endswith(")"):
             id_task = args[0]
             progress.add_task_to_queue(id_task)
         else:
             id_task = None
 
         with queue_lock:
-            shared.state.begin(job=id_task)
             progress.start_task(id_task)
 
             try:
-                res = func(*args, **kwargs)
-                progress.record_results(id_task, res)
+                shared.state.begin(job=id_task)
+                res = run(*args, **kwargs)
+                if restore_result and id_task is not None:
+                    progress.record_results(id_task, res)
             finally:
-                progress.finish_task(id_task)
-
-            shared.state.end()
+                try:
+                    shared.state.end()
+                finally:
+                    shared.state.skipped = False
+                    shared.state.interrupted = False
+                    shared.state.stopping_generation = False
+                    progress.finish_task(id_task)
 
         return res
 
-    return wrap_gradio_call(f, extra_outputs=extra_outputs, add_stats=True)
+    return f
 
 
 def wrap_gradio_call(func, extra_outputs=None, add_stats=False):
@@ -83,6 +90,8 @@ def wrap_gradio_call_no_job(func, extra_outputs=None, add_stats=False):
 
             if extra_outputs_array is None:
                 extra_outputs_array = [None, ""]
+            elif callable(extra_outputs_array):
+                extra_outputs_array = extra_outputs_array()
 
             res = extra_outputs_array + [f"<div class='error'>{html.escape(error_message)}</div>"]
 

@@ -2,28 +2,43 @@ import os
 import time
 import warnings
 from functools import wraps
+from ipaddress import ip_address
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import gradio.networking
 import httpx
 import safetensors.torch
 import torch
+from gradio.route_utils import API_PREFIX
 from tqdm import tqdm
 
 from modules.errors import display
 
+_original_gradio_url_ok = gradio.networking.url_ok
+
 
 def gradio_url_ok_fix(url: str) -> bool:
+    host = urlsplit(url).hostname
     try:
-        for _ in range(5):
-            with warnings.catch_warnings():
-                warnings.filterwarnings("ignore")
-                r = httpx.head(url, timeout=999, verify=False)
-            if r.status_code in (200, 401, 302):
-                return True
-            time.sleep(0.500)
-    except (ConnectionError, httpx.ConnectError):
-        return False
+        local = host == "localhost" or ip_address(host).is_loopback
+    except ValueError:
+        local = False
+    if not local:
+        return _original_gradio_url_ok(url)
+
+    # HEAD / would still render the full Gradio page and generate the API schema.
+    # The lightweight app-id route is sufficient to check a loopback server.
+    probe = f"{url.rstrip('/')}{API_PREFIX}/app_id"
+    with httpx.Client(timeout=3, verify=False, trust_env=False) as client:
+        for attempt in range(3):
+            try:
+                if client.get(probe).status_code in (200, 401, 302):
+                    return True
+            except httpx.RequestError:
+                pass
+            if attempt < 2:
+                time.sleep(0.25)
     return False
 
 

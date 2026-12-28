@@ -75,23 +75,8 @@ def load_torch_file(ckpt: str, *, safe_load=True, device=None, return_metadata=F
                     elif tensor.is_cpu:
                         tensor.untyped_storage()._forge_mmap = True
                     sd[k] = tensor
-                file_metadata = f.metadata()
-                if file_metadata and "tensor_names" in file_metadata:
-                    from torchao.prototype.safetensors.safetensors_support import (
-                        unflatten_tensor_state_dict,
-                    )
-                    from torchao.prototype.safetensors.safetensors_utils import (
-                        is_metadata_torchao,
-                    )
-
-                    if is_metadata_torchao(file_metadata):
-                        sd, leftover = unflatten_tensor_state_dict(sd, file_metadata)
-                        missing = set(json.loads(file_metadata["tensor_names"])) - sd.keys()
-                        if missing:
-                            raise ValueError(f"TorchAO checkpoint is incomplete; missing tensors: {sorted(missing)}")
-                        sd.update(leftover)
                 if return_metadata:
-                    metadata = file_metadata
+                    metadata = f.metadata()
         except Exception as e:
             message = str(e)
             if "HeaderTooLarge" in message or "MetadataIncompleteBuffer" in message:

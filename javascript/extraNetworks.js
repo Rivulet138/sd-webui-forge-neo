@@ -15,159 +15,74 @@ function toggleCss(key, css, enable) {
     }
 }
 
-function setupExtraNetworksForTab(tabname) {
-    function registerPrompt(tabname, id) {
-        let textarea = gradioApp().querySelector("#" + id + " > label > textarea");
+function normalizeExtraNetworkSearch(text) {
+    return text.toLowerCase().replaceAll("\\", "/");
+}
 
-        if (!textarea) return;
+function applyExtraNetworkFilter(tabnameFull) {
+    const app = gradioApp();
+    const search = app.getElementById(tabnameFull + "_extra_search");
+    const cards = app.getElementById(tabnameFull + "_cards");
+    if (!search || !cards) return;
 
-        if (!activePromptTextarea[tabname]) {
-            activePromptTextarea[tabname] = textarea;
-        }
-
-        textarea.addEventListener("focus", function () {
-            activePromptTextarea[tabname] = textarea;
-        });
-    }
-
-    let tabnav = gradioApp().querySelector("#" + tabname + "_extra_tabs > div.tab-nav");
-    if (!tabnav) return;
-
-    let controlsDiv = document.createElement("DIV");
-    controlsDiv.classList.add("extra-networks-controls-div");
-    tabnav.appendChild(controlsDiv);
-    tabnav.insertBefore(controlsDiv, null);
-
-    let this_tab = gradioApp().querySelector("#" + tabname + "_extra_tabs");
-    this_tab.querySelectorAll(":scope > [id^='" + tabname + "_']").forEach(function (elem) {
-        // tabname_full = {tabname}_{extra_networks_tabname}
-        let tabname_full = elem.id;
-        let search = gradioApp().querySelector("#" + tabname_full + "_extra_search");
-        let sort_dir = gradioApp().querySelector("#" + tabname_full + "_extra_sort_dir");
-        let refresh = gradioApp().querySelector("#" + tabname_full + "_extra_refresh");
-        let currentSort = "";
-
-        // If any of the buttons above don't exist, we want to skip this iteration of the loop.
-        if (!search || !sort_dir || !refresh) {
-            return; // `return` is equivalent of `continue` but for forEach loops.
-        }
-
-        let applyFilter = function (force) {
-            let searchTerm = search.value.toLowerCase();
-
-            // get UI preset
-            radioUI = gradioApp().querySelector("#forge_ui_preset");
-            radioButtons = radioUI.getElementsByTagName("input");
-            UIresult = 3; //  default to 'all'
-            for (i = 0; i < radioButtons.length; i++) {
-                if (radioButtons[i].checked) {
-                    UIresult = i;
-                }
-            }
-
-            gradioApp()
-                .querySelectorAll("#" + tabname + "_extra_tabs div.card")
-                .forEach(function (elem) {
-                    let searchOnly = elem.querySelector(".search_only");
-                    let text = Array.prototype.map
-                        .call(elem.querySelectorAll(".search_terms, .description"), function (t) {
-                            return t.textContent.toLowerCase();
-                        })
-                        .join(" ");
-
-                    let visible = true;
-                    if (searchOnly && searchTerm.length < 4) visible = false;
-
-                    splitSearch = searchTerm.split(" ");
-                    splitSearch.forEach(function (partial) {
-                        if (text.indexOf(partial) == -1) visible = false;
-                    });
-
-                    sdversion = elem.getAttribute("data-sort-sdversion");
-                    if (sdversion == null);
-                    else if (sdversion == "SdVersion.Unknown");
-                    else if (opts.lora_filter_disabled == True);
-                    else if (UIresult == 3); //  'all'
-                    else if (UIresult == 0) {
-                        //  'sd'
-                        if (sdversion != "SdVersion.SD1") visible = false;
-                    } else if (UIresult == 1) {
-                        //  'xl'
-                        if (sdversion != "SdVersion.SDXL") visible = false;
-                    } else if (UIresult == 2) {
-                        //  'flux'
-                        if (sdversion != "SdVersion.Flux") visible = false;
-                    }
-
-                    if (visible) {
-                        elem.classList.remove("hidden");
-                    } else {
-                        elem.classList.add("hidden");
-                    }
-                });
-
-            applySort(force);
-        };
-
-        let applySort = function (force) {
-            let cards = gradioApp().querySelectorAll("#" + tabname_full + " div.card");
-            let parent = gradioApp().querySelector("#" + tabname_full + "_cards");
-            let reverse = sort_dir.dataset.sortdir == "Descending";
-            let activeSearchElem = gradioApp().querySelector(
-                "#" + tabname_full + "_controls .extra-network-control--sort.extra-network-control--enabled",
+    const query = normalizeExtraNetworkSearch(search.value.trim());
+    const words = query.split(/\s+/).filter(Boolean);
+    const folder = search.dataset.folderSearch && "/" + query.replace(/^\/+|\/+$/g, "") + "/";
+    for (const card of cards.querySelectorAll(".card")) {
+        const hidden = card.querySelector(".search_only") && query.length < 4;
+        let matches = true;
+        if (folder) {
+            matches = normalizeExtraNetworkSearch(card.dataset.sortPath || "").includes(folder);
+        } else if (words.length) {
+            const text = normalizeExtraNetworkSearch(
+                [card.dataset.name, ...Array.from(card.querySelectorAll(".search_terms, .description"), el => el.textContent)].join(" "),
             );
-            let sortKey = activeSearchElem ? activeSearchElem.dataset.sortkey : "default";
-            let sortKeyDataField = "sort" + sortKey.charAt(0).toUpperCase() + sortKey.slice(1);
-            let sortKeyStore = sortKey + "-" + sort_dir.dataset.sortdir + "-" + cards.length;
-
-            if (sortKeyStore == currentSort && !force) {
-                return;
-            }
-            currentSort = sortKeyStore;
-
-            let sortedCards = Array.from(cards);
-            sortedCards.sort(function (cardA, cardB) {
-                let a = cardA.dataset[sortKeyDataField];
-                let b = cardB.dataset[sortKeyDataField];
-                if (!isNaN(a) && !isNaN(b)) {
-                    return parseInt(a) - parseInt(b);
-                }
-
-                return a < b ? -1 : a > b ? 1 : 0;
-            });
-
-            if (reverse) {
-                sortedCards.reverse();
-            }
-
-            parent.innerHTML = "";
-
-            let frag = document.createDocumentFragment();
-            sortedCards.forEach(function (card) {
-                frag.appendChild(card);
-            });
-            parent.appendChild(frag);
-        };
-
-        search.addEventListener("input", function () {
-            applyFilter();
-        });
-        applySort();
-        applyFilter();
-
-        extraNetworksApplySort[tabname_full] = applySort;
-        extraNetworksApplyFilter[tabname_full] = applyFilter;
-
-        let controls = gradioApp().querySelector("#" + tabname_full + "_controls");
-        controlsDiv.insertBefore(controls, null);
-
-        if (elem.style.display != "none") {
-            extraNetworksShowControlsForPage(tabname, tabname_full);
+            matches = words.every(word => text.includes(word));
         }
-    });
+        card.classList.toggle("hidden", Boolean(hidden) || !matches);
+    }
+}
 
-    registerPrompt(tabname, tabname + "_prompt");
-    registerPrompt(tabname, tabname + "_neg_prompt");
+function extraNetworksSearchInput(tabnameFull) {
+    const search = gradioApp().getElementById(tabnameFull + "_extra_search");
+    if (!search) return;
+    delete search.dataset.folderSearch;
+    applyExtraNetworkFilter(tabnameFull);
+}
+
+function setExtraNetworksFolder(tabnameFull, folder) {
+    const search = gradioApp().getElementById(tabnameFull + "_extra_search");
+    if (!search) return;
+    search.value = folder;
+    search.dataset.folderSearch = folder;
+    applyExtraNetworkFilter(tabnameFull);
+}
+
+function applyExtraNetworkSort(tabnameFull) {
+    const app = gradioApp();
+    const parent = app.getElementById(tabnameFull + "_cards");
+    const sortDir = app.getElementById(tabnameFull + "_extra_sort_dir");
+    const controls = app.getElementById(tabnameFull + "_controls");
+    if (!parent || !sortDir || !controls) return;
+
+    const active = controls.querySelector(".extra-network-control--sort.extra-network-control--enabled");
+    const key = active?.dataset.sortkey || "default";
+    const field = "sort" + key[0].toUpperCase() + key.slice(1);
+    const cards = Array.from(parent.querySelectorAll(".card"));
+    const direction = sortDir.dataset.sortdir === "Descending" ? -1 : 1;
+    const sorted = cards.slice().sort((left, right) => {
+        const a = left.dataset[field];
+        const b = right.dataset[field];
+        if (a != null && b != null && !isNaN(a) && !isNaN(b)) {
+            return direction * (Number(a) - Number(b));
+        }
+        return direction * (a < b ? -1 : a > b ? 1 : 0);
+    });
+    if (sorted.some((card, index) => card !== cards[index])) {
+        const fragment = document.createDocumentFragment();
+        fragment.append(...sorted);
+        parent.appendChild(fragment);
+    }
 }
 
 function extraNetworksMovePromptToTab(tabname, id, showPrompt, showNegativePrompt) {
@@ -177,6 +92,7 @@ function extraNetworksMovePromptToTab(tabname, id, showPrompt, showNegativePromp
     let prompt = gradioApp().getElementById(tabname + "_prompt_row");
     let negPrompt = gradioApp().getElementById(tabname + "_neg_prompt_row");
     let elem = id ? gradioApp().getElementById(id) : null;
+    if (!promptContainer || !prompt || !negPrompt) return;
 
     if (showNegativePrompt && elem) {
         elem.insertBefore(negPrompt, elem.firstChild);
@@ -195,55 +111,27 @@ function extraNetworksMovePromptToTab(tabname, id, showPrompt, showNegativePromp
     }
 }
 
-function extraNetworksShowControlsForPage(tabname, tabname_full) {
-    gradioApp()
-        .querySelectorAll("#" + tabname + "_extra_tabs .extra-networks-controls-div > div")
-        .forEach(function (elem) {
-            let targetId = tabname_full + "_controls";
-            elem.style.display = elem.id == targetId ? "" : "none";
-        });
-}
-
 function extraNetworksUnrelatedTabSelected(tabname) {
-    // called from python when user selects an unrelated tab (generate)
     extraNetworksMovePromptToTab(tabname, "", false, false);
-
-    extraNetworksShowControlsForPage(tabname, null);
 }
 
-function extraNetworksTabSelected(tabname, id, showPrompt, showNegativePrompt, tabname_full) {
-    // called from python when user selects an extra networks tab
-    extraNetworksMovePromptToTab(tabname, id, showPrompt, showNegativePrompt);
-
-    extraNetworksShowControlsForPage(tabname, tabname_full);
+function extraNetworksTabSelected(tabname, id, showPrompt, showNegativePrompt, tabnameFull) {
+    setTimeout(() => {
+        extraNetworksMovePromptToTab(tabname, id, showPrompt, showNegativePrompt);
+        applyExtraNetworkFilter(tabnameFull);
+        applyExtraNetworkSort(tabnameFull);
+    }, 1);
 }
 
-function applyExtraNetworkFilter(tabname_full) {
-    let doFilter = function () {
-        let applyFunction = extraNetworksApplyFilter[tabname_full];
+const activePromptTextarea = {};
 
-        if (applyFunction) {
-            applyFunction(true);
-        }
-    };
-    setTimeout(doFilter, 1);
-}
-
-function applyExtraNetworkSort(tabname_full) {
-    let doSort = function () {
-        extraNetworksApplySort[tabname_full](true);
-    };
-    setTimeout(doSort, 1);
-}
-
-let extraNetworksApplyFilter = {};
-let extraNetworksApplySort = {};
-let activePromptTextarea = {};
-
-function setupExtraNetworks() {
-    setupExtraNetworksForTab("txt2img");
-    setupExtraNetworksForTab("img2img");
-}
+window.addEventListener("focusin", event => {
+    const textarea = event.composedPath()[0];
+    if (!textarea.matches?.("textarea")) return;
+    const id = textarea.closest("[id$='_prompt']")?.id;
+    const tab = /^(txt2img|img2img)_(?:neg_)?prompt$/.exec(id);
+    if (tab) activePromptTextarea[tab[1]] = textarea;
+});
 
 const re_extranet = /<([^:^>]+:[^:]+):[\d.]+>(.*)/s;
 const re_extranet_g = /<([^:^>]+:[^:]+):[\d.]+>/g;
@@ -254,7 +142,7 @@ function tryToRemoveExtraNetworkFromPrompt(textarea, text, isNeg) {
     let m = text.match(isNeg ? re_extranet_neg : re_extranet);
     let replaced = false;
     let newTextareaText;
-    let extraTextBeforeNet = opts.extra_networks_add_text_separator;
+    const extraTextBeforeNet = opts.extra_networks_add_text_separator ?? " ";
     if (m) {
         let extraTextAfterNet = m[2];
         let partToSearch = m[1];
@@ -284,7 +172,7 @@ function tryToRemoveExtraNetworkFromPrompt(textarea, text, isNeg) {
             }
         }
     } else {
-        newTextareaText = textarea.value.replaceAll(new RegExp(`((?:${extraTextBeforeNet})?${text})`, "g"), "");
+        newTextareaText = textarea.value.replaceAll(extraTextBeforeNet + text, "").replaceAll(text, "");
         replaced = newTextareaText != textarea.value;
     }
 
@@ -297,26 +185,24 @@ function tryToRemoveExtraNetworkFromPrompt(textarea, text, isNeg) {
 }
 
 function updatePromptArea(text, textArea, isNeg) {
+    if (!textArea || !text) return;
     if (!tryToRemoveExtraNetworkFromPrompt(textArea, text, isNeg)) {
-        textArea.value = textArea.value + opts.extra_networks_add_text_separator + text;
+        textArea.value += (opts.extra_networks_add_text_separator ?? " ") + text;
     }
 
     updateInput(textArea);
 }
 
 function cardClicked(tabname, textToAdd, textToAddNegative, allowNegativePrompt) {
-    if (textToAddNegative.length > 0) {
-        updatePromptArea(textToAdd, gradioApp().querySelector("#" + tabname + "_prompt > label > textarea"));
-        updatePromptArea(
-            textToAddNegative,
-            gradioApp().querySelector("#" + tabname + "_neg_prompt > label > textarea"),
-            true,
-        );
+    const app = gradioApp();
+    const positive = app.querySelector("#" + tabname + "_prompt textarea");
+    const negative = app.querySelector("#" + tabname + "_neg_prompt textarea");
+    if (textToAddNegative) {
+        updatePromptArea(textToAdd, positive);
+        updatePromptArea(textToAddNegative, negative, true);
     } else {
-        let textarea = allowNegativePrompt
-            ? activePromptTextarea[tabname]
-            : gradioApp().querySelector("#" + tabname + "_prompt > label > textarea");
-        updatePromptArea(textToAdd, textarea);
+        const active = activePromptTextarea[tabname];
+        updatePromptArea(textToAdd, allowNegativePrompt && active?.isConnected ? active : positive);
     }
 }
 
@@ -334,12 +220,9 @@ function saveCardPreview(event, tabname, filename) {
 }
 
 function extraNetworksSearchButton(tabname, extra_networks_tabname, event) {
-    let searchTextarea = gradioApp().querySelector("#" + tabname + "_" + extra_networks_tabname + "_extra_search");
-    let button = event.target;
-    let text = button.classList.contains("search-all") ? "" : button.textContent.trim();
-
-    searchTextarea.value = text;
-    updateInput(searchTextarea);
+    const button = event.currentTarget;
+    const folder = button.classList.contains("search-all") ? "" : button.textContent.trim();
+    setExtraNetworksFolder(tabname + "_" + extra_networks_tabname, folder);
 }
 
 function extraNetworksTreeProcessFileClick(event, btn, tabname, extra_networks_tabname) {
@@ -400,12 +283,6 @@ function extraNetworksTreeProcessDirectoryClick(event, btn, tabname, extra_netwo
         _btn.dataset.selected = "";
     }
 
-    function _update_search(_tabname, _extra_networks_tabname, _search_text) {
-        // Update search input with select button's path.
-        let search_input_elem = gradioApp().querySelector("#" + tabname + "_" + extra_networks_tabname + "_extra_search");
-        search_input_elem.value = _search_text;
-        updateInput(search_input_elem);
-    }
 
     // If user clicks on the chevron, then we do not select the folder.
     if (true_targ.matches(".tree-list-item-action--leading, .tree-list-item-action-chevron")) {
@@ -416,17 +293,17 @@ function extraNetworksTreeProcessDirectoryClick(event, btn, tabname, extra_netwo
             // If folder is select and open, collapse and deselect button.
             _expand_or_collapse(ul, btn);
             delete btn.dataset.selected;
-            _update_search(tabname, extra_networks_tabname, "");
+            setExtraNetworksFolder(tabname + "_" + extra_networks_tabname, "");
         } else if (!(!("selected" in btn.dataset) && !ul.hasAttribute("hidden"))) {
             // If folder is open and not selected, then we don't collapse; just select.
             // NOTE: Double inversion sucks but it is the clearest way to show the branching here.
             _expand_or_collapse(ul, btn);
             _select_button(btn, tabname, extra_networks_tabname);
-            _update_search(tabname, extra_networks_tabname, btn.dataset.path);
+            setExtraNetworksFolder(tabname + "_" + extra_networks_tabname, btn.dataset.path);
         } else {
             // All other cases, just select the button.
             _select_button(btn, tabname, extra_networks_tabname);
-            _update_search(tabname, extra_networks_tabname, btn.dataset.path);
+            setExtraNetworksFolder(tabname + "_" + extra_networks_tabname, btn.dataset.path);
         }
     }
 }
@@ -517,10 +394,8 @@ function clickLoraRefresh() {
     targets.forEach(function (t) {
         const tab = gradioApp().getElementById(t + "-button");
         if (tab && tab.getAttribute("aria-selected") == "true") {
-            const applyFunction = extraNetworksApplyFilter[t];
-            if (applyFunction) {
-                applyFunction(true);
-            }
+            applyExtraNetworkFilter(t);
+            applyExtraNetworkSort(t);
         }
     });
 }
@@ -541,7 +416,7 @@ function extraNetworksControlRefreshOnClick(event, tabname, extra_networks_tabna
     let btn_refresh_internal = gradioApp().getElementById(
         tabname + "_" + extra_networks_tabname + "_extra_refresh_internal",
     );
-    btn_refresh_internal.dispatchEvent(new Event("click"));
+    btn_refresh_internal?.click();
 }
 
 let globalPopup = null;
@@ -767,39 +642,3 @@ window.addEventListener("keydown", function (event) {
         closePopup();
     }
 });
-
-/**
- * Setup custom loading for this script.
- * We need to wait for all of our HTML to be generated in the extra networks tabs
- * before we can actually run the `setupExtraNetworks` function.
- * The `onUiLoaded` function actually runs before all of our extra network tabs are
- * finished generating. Thus we needed this new method.
- *
- */
-
-let uiAfterScriptsCallbacks = [];
-let uiAfterScriptsTimeout = null;
-let executedAfterScripts = false;
-
-function scheduleAfterScriptsCallbacks() {
-    clearTimeout(uiAfterScriptsTimeout);
-    uiAfterScriptsTimeout = setTimeout(function () {
-        executeCallbacks(uiAfterScriptsCallbacks);
-    }, 200);
-}
-
-onUiLoaded(function () {
-    let mutationObserver = new MutationObserver(function (m) {
-        let existingSearchfields = gradioApp().querySelectorAll("[id$='_extra_search']").length;
-        let neededSearchfields = gradioApp().querySelectorAll("[id$='_extra_tabs'] > .tab-nav > button").length - 2;
-
-        if (!executedAfterScripts && existingSearchfields >= neededSearchfields) {
-            mutationObserver.disconnect();
-            executedAfterScripts = true;
-            scheduleAfterScriptsCallbacks();
-        }
-    });
-    mutationObserver.observe(gradioApp(), { childList: true, subtree: true });
-});
-
-uiAfterScriptsCallbacks.push(setupExtraNetworks);

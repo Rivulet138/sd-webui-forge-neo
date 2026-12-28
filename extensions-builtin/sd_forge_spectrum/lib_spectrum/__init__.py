@@ -30,6 +30,7 @@ class State:
     last_t: float
     total_runs: int
     estimated_total_steps: int
+    seen: set[int]
 
 
 if stream.should_use_stream():
@@ -55,6 +56,7 @@ class SpectrumNode:
             last_t=-1,
             total_runs=0,
             estimated_total_steps=steps,
+            seen=set(),
         )
 
         def spectrum_unet_wrapper(model_function, kwargs):
@@ -72,8 +74,18 @@ class SpectrumNode:
                 state.num_cached = [0] * num_forecasters
                 state.curr_ws = float(window_size)
                 state.total_runs += 1
+                state.seen = set()
                 logger.info(f"Detected New Pass ({state.total_runs}) - Reset State")
 
+            # Count sampler steps instead of model calls
+            # cond/uncond can arrive as separate calls when SLG is active or VRAM is low
+            elif t_scalar != state.last_t or state.seen.intersection(cond_or_uncond):
+                if state.cnt >= warmup_steps:
+                    state.curr_ws += flex_window
+                state.cnt += 1
+                state.seen = set()
+
+            state.seen.update(cond_or_uncond)
             state.last_t = t_scalar
 
             if state.forecasters is None:
@@ -105,7 +117,7 @@ class SpectrumNode:
             out = torch.empty_like(x)
 
             def _mask(v: torch.Tensor | Any, mask: torch.Tensor) -> torch.Tensor | Any:
-                return v[mask.to(v.device)] if isinstance(v, torch.Tensor) and v.ndim > 0 and v.shape[0] == batch_count else v
+                return v[mask.to(v.device)] if isinstance(v, torch.Tensor) and v.shape[0] == batch_count else v
 
             if real_mask.any():
                 x_real = x[real_mask]
@@ -155,10 +167,6 @@ class SpectrumNode:
                 sync_stream(x.device, main_stream)
                 sync_stream(x.device, forecast_stream)
 
-            if state.cnt >= warmup_steps:
-                state.curr_ws += flex_window
-
-            state.cnt += 1
             return out
 
         new_model = model.clone()

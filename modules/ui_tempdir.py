@@ -31,11 +31,8 @@ def save_pil_to_file(pil_image: Image.Image, cache_dir: os.PathLike = None, form
         register_tmp_file(shared.demo, filename_with_mtime)
         return filename_with_mtime
 
-    if shared.opts.temp_dir:
-        dir = shared.opts.temp_dir
-    else:
-        dir = cache_dir
-        os.makedirs(dir, exist_ok=True)
+    output_dir = shared.opts.temp_dir or cache_dir or gradio.utils.get_upload_folder()
+    os.makedirs(output_dir, exist_ok=True)
 
     use_metadata = False
     metadata = PngImagePlugin.PngInfo()
@@ -44,9 +41,9 @@ def save_pil_to_file(pil_image: Image.Image, cache_dir: os.PathLike = None, form
             metadata.add_text(key, value)
             use_metadata = True
 
-    file_obj = tempfile.NamedTemporaryFile(delete=False, suffix=".png", dir=dir)
-    pil_image.save(file_obj, pnginfo=(metadata if use_metadata else None))
-    return file_obj.name
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".png", dir=output_dir) as file_obj:
+        pil_image.save(file_obj, pnginfo=(metadata if use_metadata else None))
+        return file_obj.name
 
 
 async def async_move_files_to_cache(data, block, postprocess=False, check_in_upload_folder=False, keep_in_cache=False):
@@ -117,7 +114,7 @@ async def async_move_files_to_cache(data, block, postprocess=False, check_in_upl
 def install_ui_tempdir_override():
     """
     override save to file function so that it also writes PNG info.
-    override gradio4's move_files_to_cache function to prevent it from writing a copy into a temporary directory.
+    override Gradio's move_files_to_cache function to prevent it from writing a copy into a temporary directory.
     """
 
     gradio.processing_utils.save_pil_to_cache = save_pil_to_file

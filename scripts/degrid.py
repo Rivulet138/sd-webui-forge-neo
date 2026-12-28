@@ -63,7 +63,8 @@ def lattice_amp(corr: torch.Tensor) -> torch.Tensor:
     h = corr.shape[2] // 2 * 2
     w = corr.shape[3] // 2 * 2
     if h < 2 or w < 2:
-        return torch.zeros(corr.shape[0], dtype=corr.dtype, device=corr.device)
+        z = torch.zeros(corr.shape[0], dtype=corr.dtype, device=corr.device)
+        return z, z, z, z
     c = corr[:, :, :h, :w]
     m = torch.stack(
         [c[:, :, i::2, j::2].mean(dim=(2, 3)) for i in (0, 1) for j in (0, 1)],

@@ -621,8 +621,9 @@ def create_ui():
                     refresh_available_extensions_button = gr.Button(value="Load from Index", variant="primary", scale=1)
                     extensions_index_url = os.environ.get("WEBUI_EXTENSIONS_INDEX", "https://raw.githubusercontent.com/eduardoabreu81/forge-neo-extensions/main/index.json")
                     available_extensions_index = gr.Textbox(value=extensions_index_url, show_label=False, info="Note: This index is maintained by third parties ; Please verify the Extension before installing", scale=4)
-                    extension_to_install = gr.Textbox(elem_id="extension_to_install", visible=False)
-                    install_extension_button = gr.Button(elem_id="install_extension_button", visible=False)
+                    # The index's Install buttons fill and click these components from JavaScript.
+                    extension_to_install = gr.Textbox(elem_id="extension_to_install", visible="hidden")
+                    install_extension_button = gr.Button(elem_id="install_extension_button", visible="hidden")
 
                 with gr.Group(visible=False) as extensions_filter:
                     with gr.Row():
